@@ -18,9 +18,11 @@ import {
   ChevronDown,
   Workflow,
   ScanSearch,
+  Settings2,
 } from "lucide-react";
 import { api, type KB, type Capability } from "./api";
 import { ErrorBox, Loading } from "./components";
+const Settings = lazy(() => import("./Settings"));
 const Dataset = lazy(() => import("./Dataset"));
 const Studio = lazy(() => import("./Studio"));
 import type { Demo } from "./showcaseTypes";
@@ -114,6 +116,7 @@ export default function App() {
     { path: "/chat", label: "chat", Icon: MessagesSquare },
     { path: "/experiments", label: "experiments", Icon: FlaskConical },
     { path: "/reports", label: "reports", Icon: FileChartColumn },
+    { path: "/settings", label: "settings", Icon: Settings2 },
   ];
   return (
     <div className="app-shell">
@@ -243,6 +246,7 @@ export default function App() {
                 element={<Experiments {...workspace} />}
               />
               <Route path="/reports" element={<Reports />} />
+              <Route path="/settings" element={<Settings />} />
               <Route path="*" element={<Navigate to="/knowledge" replace />} />
             </Routes>
           </Suspense>

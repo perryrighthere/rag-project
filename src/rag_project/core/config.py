@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, HttpUrl
+from pydantic import Field, HttpUrl, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,8 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_public_endpoint: str | None = None
 
-    mineru_base_url: HttpUrl = Field(default="http://localhost:8001")
+    mineru_base_url: HttpUrl | None = None
+    parser_fallback_enabled: bool = True
     mineru_backend: str = "pipeline"
     mineru_parse_method: str = "auto"
     mineru_lang_list: list[str] = Field(default_factory=lambda: ["ch"])
@@ -67,11 +68,32 @@ class Settings(BaseSettings):
 
     qa_orchestrator: Literal["single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"] = "single"
     qa_agent_max_rounds: int = 3
+    pi_base_url: str | None = None
+    pi_model: str | None = None
+    pi_api_key: str = "EMPTY"
+    pi_runner_token_file: str | None = None
     pi_runner_url: str | None = None
     pi_runner_token: str | None = None
     pi_run_timeout: float = Field(default=180, ge=1, le=600)
 
 
+    @model_validator(mode="after")
+    def shared_pi_token(self):
+        if not self.pi_runner_token and self.pi_runner_token_file:
+            from pathlib import Path
+            try:
+                self.pi_runner_token = Path(self.pi_runner_token_file).read_text().strip()
+            except OSError:
+                raise ValueError("Cannot read Pi runner token file") from None
+        return self
+
+    @field_validator("mineru_base_url", mode="before")
+    @classmethod
+    def empty_mineru_url(cls, value):
+        return None if value == "" else value
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    from rag_project.core.runtime_settings import active_overrides
+    return Settings(**active_overrides())

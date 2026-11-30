@@ -11,9 +11,11 @@ import {
   type ResourceLoader,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { modelConfig, type ModelConfig } from "./config.js";
 import { Sandbox } from "./sandbox.js";
 
 export type Input = {
+  model_config?: ModelConfig;
   id: string;
   query: string;
   evidence_map: string;
@@ -53,7 +55,7 @@ export function parseResult(text: string, input: Input) {
   return { analysis: result.analysis, chunk_ids: result.chunk_ids };
 }
 
-export async function analyze(input: Input, job: Job) {
+export async function analyze(input: Input, job: Job, config = modelConfig(input.model_config)) {
   const directory = await mkdtemp(join(tmpdir(), "rag-pi-"));
   const sandbox = new Sandbox(`rag-pi-${input.id}`);
   let session:
@@ -82,11 +84,11 @@ export async function analyze(input: Input, job: Job) {
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
-    const modelId = process.env.PI_MODEL!;
+    const modelId = config.model;
     job.model = modelId;
     job.model_calls = 0;
     runtime.registerProvider("rag-pi", {
-      baseUrl: process.env.PI_BASE_URL!,
+      baseUrl: config.base_url,
       api: "openai-completions",
       models: [
         {
@@ -100,7 +102,7 @@ export async function analyze(input: Input, job: Job) {
         },
       ],
     });
-    await runtime.setRuntimeApiKey("rag-pi", process.env.PI_API_KEY || "EMPTY");
+    await runtime.setRuntimeApiKey("rag-pi", config.api_key);
     const schema = Type.Object({
       path: Type.String({ maxLength: 1024 }),
       content: Type.Optional(Type.String({ maxLength: 64000 })),

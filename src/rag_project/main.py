@@ -4,10 +4,11 @@ import asyncio
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 
 from rag_project.api.dependencies import get_qa_graph, get_retriever
 from rag_project.api.routes import router
+from rag_project.api.settings import router as settings_router
 from rag_project.api.conversations import router as conversation_router, service as conversation_service
 from rag_project.core.config import get_settings
 from rag_project.db import create_db_and_tables, get_store
@@ -60,7 +61,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def demo_write_guard(request, call_next):
         demo = app.state.demo
-        if demo and demo.blocks_writes and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.url.path != f"{settings.api_prefix}/settings" and demo and demo.blocks_writes and request.method not in {"GET", "HEAD", "OPTIONS"}:
             return JSONResponse(status_code=503, content={"detail":
                 "Demo reset/indexing is incomplete. Browse sources and check /demo for progress."},
                 headers={"Retry-After": "5"})
@@ -69,14 +70,17 @@ def create_app() -> FastAPI:
     @app.get(f"{settings.api_prefix}/demo", tags=["demo"])
     async def demo_status():
         return app.state.demo.state if app.state.demo else {"enabled": False, "phase": "disabled", "collections": []}
+    app.include_router(settings_router, prefix=settings.api_prefix)
     app.include_router(router, prefix=settings.api_prefix)
     app.include_router(conversation_router, prefix=settings.api_prefix)
     app.include_router(teaching_router, prefix=settings.api_prefix)
     workspace = Path(__file__).parent / "workbench" / "dist"
-    # Source checkouts can run the legacy UI until `npm run build` has been run.
-    if not workspace.is_dir():
-        workspace = Path(__file__).parent / "teaching" / "static"
-    app.mount(f"{settings.api_prefix}/workbench", StaticFiles(directory=workspace, html=True), name="workbench")
+    if workspace.is_dir():
+        app.mount(f"{settings.api_prefix}/workbench", StaticFiles(directory=workspace, html=True), name="workbench")
+    else:
+        @app.get(f"{settings.api_prefix}/workbench/", response_class=HTMLResponse)
+        async def build_workbench():
+            return HTMLResponse("<h1>Build the RAG workspace</h1><p>Run <code>npm ci --prefix frontend</code> and <code>npm run build --prefix frontend</code>, then restart the API.</p>", status_code=503)
     app.mount("/mcp", mcp_app)
     return app
 

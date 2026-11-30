@@ -26,7 +26,11 @@ async def capabilities():
                         response = await client.get(settings.pi_runner_url.rstrip('/') + '/health',
                             headers={'Authorization': f'Bearer {settings.pi_runner_token}'})
                         response.raise_for_status()
-                        if not response.json().get('ready'):
+                        health = response.json()
+                        configured_here = bool(getattr(settings, 'pi_base_url', None) and getattr(settings, 'pi_model', None))
+                        if bool(getattr(settings, 'pi_base_url', None)) != bool(getattr(settings, 'pi_model', None)):
+                            reason = 'Configure both Pi base URL and model in Settings'
+                        elif not (health.get('ready') or (configured_here and health.get('accepts_model_config') and health.get('sandbox_ready'))):
                             reason = 'Pi runner model or sandbox is unavailable'
                 except httpx.HTTPError:
                     reason = 'Pi runner is unavailable'

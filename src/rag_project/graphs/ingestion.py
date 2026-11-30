@@ -5,7 +5,7 @@ from langgraph.graph import END, StateGraph
 
 from rag_project.chunking import ChunkRecord, MarkdownChunker, normalize_markdown
 from rag_project.core.config import get_settings
-from rag_project.parsers import MinerUApiParser, ParseOptions, ParsedDocument, UploadedFile
+from rag_project.parsers import DocumentParser, ParseOptions, ParsedDocument, UploadedFile
 from rag_project.services.indexing import DocumentIndexer, EmbeddedChunks, EmbeddingClientFactory
 from rag_project.services.store import Store
 from rag_project.vectorstores import MilvusVectorStoreAdapter
@@ -34,7 +34,7 @@ class IngestionGraph:
         self,
         *,
         store: Store,
-        parser: MinerUApiParser,
+        parser: DocumentParser,
         embedding_client_factory: EmbeddingClientFactory,
         vector_store: MilvusVectorStoreAdapter,
     ):

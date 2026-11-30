@@ -5,6 +5,8 @@ from rag_project.chat import ChatConfig, OpenAICompatibleChatClient
 from rag_project.db import get_store
 from rag_project.embeddings import EmbeddingConfig, OpenAICompatibleEmbeddingClient
 from rag_project.graphs import IngestionGraph, QAGraph
+from rag_project.parsers.base import DocumentParser
+from rag_project.parsers.local import FallbackDocumentParser, LocalDocumentParser
 from rag_project.parsers import ImageExplanationConfig, ImageExplanationGenerator, MinerUApiParser
 from rag_project.rerankers import NoopReranker, OpenAICompatibleReranker, RerankConfig, Reranker
 from rag_project.retrieval import KnowledgeBaseRetriever
@@ -27,7 +29,7 @@ def get_storage() -> MinioStorage:
     )
 
 
-def get_parser() -> MinerUApiParser:
+def get_parser() -> DocumentParser:
     settings: Settings = get_settings()
     image_explainer = None
     if settings.vlm_image_explanations_enabled:
@@ -44,14 +46,16 @@ def get_parser() -> MinerUApiParser:
             config_kwargs["prompt"] = settings.vlm_prompt
         image_explainer = ImageExplanationGenerator(ImageExplanationConfig(**config_kwargs))
 
-    return MinerUApiParser(
+    primary = MinerUApiParser(
         base_url=str(settings.mineru_base_url),
         storage=get_storage(),
         request_timeout=settings.mineru_request_timeout,
         poll_interval_seconds=settings.mineru_poll_interval_seconds,
         max_wait_seconds=settings.mineru_max_wait_seconds,
         image_explainer=image_explainer,
-    )
+    ) if settings.mineru_base_url else None
+    return FallbackDocumentParser(primary, LocalDocumentParser(get_storage()) if settings.parser_fallback_enabled else None,
+        timeout=settings.mineru_max_wait_seconds)
 
 
 @lru_cache
@@ -148,7 +152,22 @@ def get_intent_agent():
     return IntentAgent(store=get_store(), chat_factory=get_chat_client)
 
 
+_retired_clients = []
+
+
+def refresh_model_clients():
+    # Existing requests own their clients until shutdown; new requests get new settings.
+    for factory in (get_chat_client, get_embedding_client, get_reranker):
+        if factory.cache_info().currsize:
+            _retired_clients.append(factory())
+        factory.cache_clear()
+
+
 async def close_clients():
+    for client in _retired_clients:
+        if hasattr(client, "aclose"):
+            await client.aclose()
+    _retired_clients.clear()
     # Inspect caches first: shutdown must not instantiate unconfigured services.
     for factory in (get_chat_client, get_embedding_client, get_vector_store, get_storage, get_reranker):
         if factory.cache_info().currsize:

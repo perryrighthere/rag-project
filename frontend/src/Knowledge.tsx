@@ -463,7 +463,7 @@ export default function Knowledge({ kb, kbId, setKB }: Workspace) {
             <div>
               <button
                 className="icon-button"
-                aria-label={t("settings")}
+                aria-label={t("knowledgeBaseSettings")}
                 onClick={() => setEditor("edit")}
               >
                 <Settings2 size={18} />

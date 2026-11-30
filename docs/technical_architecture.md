@@ -26,6 +26,8 @@
 
 当前项目目录 `/Users/perryhe/Projects/rag-project` 基本为空，后续实施应按新项目初始化方式推进。
 
+默认 Compose 启动包含私有 Pi runner 和分析沙箱镜像。Pi 模型 URL、模型名称及 API 密钥可在前端设置中保存；API 将配置随新任务发送给认证后的 runner，不修改运行中任务，不将密钥放入代码沙箱。未显式设置 runner token 时，通过专用持久卷生成并共享随机令牌。
+
 ## 2. 总体架构
 
 ```mermaid

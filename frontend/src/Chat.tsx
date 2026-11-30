@@ -187,7 +187,7 @@ export default function Chat({ kb, kbId, setKB, capabilities }: Workspace) {
             <MessageCircle size={17} />
           </button>
           <span>
-            <i className="green-dot" />
+            <i className="status-dot" />
             {kb?.name || t("automatic")}
           </span>
           <EngineSelect

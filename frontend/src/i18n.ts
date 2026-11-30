@@ -1,6 +1,8 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 export const en = {
+  settings: "Settings",
+  extractionInfo: "Document extraction",
   skipped: "Not run",
   datasetExplorer: "Dataset explorer",
   agentStudio: "Agent studio",
@@ -106,7 +108,7 @@ export const en = {
   sources: "Sources",
   upload: "Upload documents",
   drop: "Drop documents here, or browse files",
-  dropHint: "PDF, Office, images, Markdown and more · powered by MinerU",
+  dropHint: "PDF, Office, Markdown & text · MinerU with local extraction fallback",
   name: "Name",
   description: "Description",
   create: "Create",
@@ -181,7 +183,7 @@ export const en = {
   close: "Close",
   language: "Language",
   menu: "Open navigation",
-  settings: "Knowledge base settings",
+  knowledgeBaseSettings: "Knowledge base settings",
   uploadProgress: "Upload progress",
   optional: "Optional",
   required: "Required",
@@ -206,6 +208,8 @@ export const en = {
   emptyQuestion: "Enter a question to begin.",
 };
 const zh: Record<keyof typeof en, string> = {
+  settings: "设置",
+  extractionInfo: "文档提取",
   skipped: "未执行",
   datasetExplorer: "数据集浏览",
   agentStudio: "智能体工作室",
@@ -297,7 +301,7 @@ const zh: Record<keyof typeof en, string> = {
   sources: "信息来源",
   upload: "上传文档",
   drop: "拖放文档至此，或点击选择文件",
-  dropHint: "PDF、Office、图片、Markdown 等格式 · 由 MinerU 解析",
+  dropHint: "PDF、Office、Markdown 和文本 · MinerU 与本地提取回退",
   name: "名称",
   description: "说明",
   create: "创建",
@@ -367,7 +371,7 @@ const zh: Record<keyof typeof en, string> = {
   close: "关闭",
   language: "语言",
   menu: "打开导航",
-  settings: "知识库设置",
+  knowledgeBaseSettings: "知识库设置",
   uploadProgress: "上传进度",
   optional: "可选",
   required: "必填",

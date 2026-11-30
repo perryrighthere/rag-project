@@ -3,9 +3,10 @@ import { timingSafeEqual } from "node:crypto";
 import { analyze, type Input, type Job } from "./agent.js";
 import { docker, IMAGE } from "./sandbox.js";
 
-const token = process.env.PI_RUNNER_TOKEN;
-if (!token || token.length < 24)
-  throw new Error("PI_RUNNER_TOKEN must contain at least 24 characters");
+import { runnerToken } from "./auth.js";
+import { modelConfig } from "./config.js";
+
+const token = runnerToken();
 const jobs = new Map<string, Job>();
 const configured = Boolean(process.env.PI_BASE_URL && process.env.PI_MODEL);
 let resetting = false;
@@ -39,15 +40,11 @@ const server = createServer(async (req, res) => {
         () => true,
         () => false,
       );
-      reply(200, { ready: configured && image });
+      reply(200, { ready: configured && image, sandbox_ready: image, accepts_model_config: true });
       return;
     }
     if (req.method === "POST" && path === "/jobs") {
       if (resetting) { reply(503, { error: "Runner resetting" }); return; }
-      if (!configured) {
-        reply(503, { error: "Pi model is not configured" });
-        return;
-      }
       let bytes = 0;
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
@@ -73,6 +70,7 @@ const server = createServer(async (req, res) => {
         reply(400, { error: "Invalid job input" });
         return;
       }
+      const model = modelConfig(input.model_config);
       if (jobs.has(input.id)) {
         reply(409, { error: "Duplicate job" });
         return;
@@ -89,7 +87,7 @@ const server = createServer(async (req, res) => {
         },
       };
       jobs.set(input.id, job);
-      job.done = analyze(input, job);
+      job.done = analyze(input, job, model);
       reply(202, { id: input.id });
       return;
     }

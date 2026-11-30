@@ -182,6 +182,7 @@ export default function Dataset({ kb }: Workspace) {
             </div>
             {tab === "source" ? (
               <div className="source-markdown">
+                {source.data?.parsed_document?.parser && <aside className="parser-provenance"><strong>{t("extractionInfo")} · {source.data.parsed_document.parser}</strong><span>{source.data.parsed_document.parse_options?.extractor}</span>{source.data.parsed_document.parse_options?.fallback_reason && <small>{source.data.parsed_document.parse_options.fallback_reason === "mineru_not_configured" ? "MinerU not configured · local extraction" : "MinerU unavailable · local extraction"}</small>}{source.data.parsed_document.parse_options?.warnings?.map(w => <p key={w}>{w}</p>)}</aside>}
                 {source.isLoading ? (
                   <Loading />
                 ) : (

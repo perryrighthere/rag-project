@@ -109,7 +109,7 @@ test(
       model: process.env.PI_MODEL,
       key: process.env.PI_API_KEY,
     };
-    process.env.PI_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
+    process.env.PI_BASE_URL = "http://unused-environment-model.invalid/v1";
     process.env.PI_MODEL = "fake";
     process.env.PI_API_KEY = "fake-key";
     const job: import("../src/agent.js").Job = {
@@ -121,6 +121,7 @@ test(
       await analyze(
         {
           id: randomUUID().replaceAll("-", ""),
+          model_config: { base_url: `http://127.0.0.1:${address.port}/v1`, model: "fake", api_key: "job-key" },
           query: "Remaining budget?",
           evidence_map: "c1 budget 100 spend 40",
           evidence: [{ chunk_id: "c1", text: "Budget 100 spend 40" }],

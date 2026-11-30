@@ -5,7 +5,20 @@ services:
     image: rag-project:local
     ports:
       - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app_settings:/app/data
+      - pi_auth:/run/pi-auth:ro
+    depends_on:
+      pi-runner:
+        condition: service_healthy
     environment:
+      PI_RUNNER_URL: http://pi-runner:8081
+      PI_RUNNER_TOKEN: ${PI_RUNNER_TOKEN:-}
+      PI_RUNNER_TOKEN_FILE: /run/pi-auth/token
+      PI_BASE_URL: ${PI_BASE_URL:-}
+      PI_MODEL: ${PI_MODEL:-}
+      PI_API_KEY: ${PI_API_KEY:-EMPTY}
+      RAG_SETTINGS_FILE: /app/data/settings.json
       APP_NAME: ${APP_NAME:-rag-project}
       APP_ENV: ${APP_ENV:-local}
       API_PREFIX: ${API_PREFIX:-}
@@ -21,7 +34,8 @@ services:
       MINIO_SECURE: ${MINIO_SECURE:-false}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
 
-      MINERU_BASE_URL: ${MINERU_BASE_URL:-http://host.docker.internal:18000}
+      MINERU_BASE_URL: ${MINERU_BASE_URL:-}
+      PARSER_FALLBACK_ENABLED: ${PARSER_FALLBACK_ENABLED:-true}
       MINERU_BACKEND: ${MINERU_BACKEND:-pipeline}
       MINERU_PARSE_METHOD: ${MINERU_PARSE_METHOD:-auto}
       MINERU_LANG_LIST: ${MINERU_LANG_LIST:-["ch"]}
@@ -63,3 +77,37 @@ services:
 
       QA_ORCHESTRATOR: ${QA_ORCHESTRATOR:-single}
       QA_AGENT_MAX_ROUNDS: ${QA_AGENT_MAX_ROUNDS:-3}
+
+  pi-sandbox-image:
+    build:
+      context: .
+      dockerfile: pi-runner/Dockerfile.sandbox
+    image: rag-pi-sandbox:local
+    restart: "no"
+  pi-runner:
+    build:
+      context: .
+      dockerfile: pi-runner/Dockerfile
+    depends_on:
+      pi-sandbox-image:
+        condition: service_completed_successfully
+    environment:
+      PI_RUNNER_TOKEN: ${PI_RUNNER_TOKEN:-}
+      PI_RUNNER_TOKEN_FILE: /run/pi-auth/token
+      PI_BASE_URL: ${PI_BASE_URL:-}
+      PI_MODEL: ${PI_MODEL:-}
+      PI_API_KEY: ${PI_API_KEY:-EMPTY}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - pi_auth:/run/pi-auth
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "import { runnerToken } from './dist/auth.js'; const r = await fetch('http://127.0.0.1:8081/health', {headers:{Authorization:'Bearer '+runnerToken()}}); process.exit(r.ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pi_auth:
+  app_settings:

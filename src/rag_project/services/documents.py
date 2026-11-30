@@ -2,11 +2,11 @@
 import asyncio
 from rag_project.core.config import get_settings
 from rag_project.chunking import MarkdownChunker
-from rag_project.parsers import MinerUApiParser, ParseOptions, UploadedFile as ParserUploadedFile
+from rag_project.parsers import DocumentParser, ParseOptions, UploadedFile as ParserUploadedFile
 from rag_project.services.indexing import DocumentIndexer, EmbeddingClientFactory
 from rag_project.vectorstores import MilvusVectorStoreAdapter
 
-async def run_parse_task(task_id: str, document_id: str, parser: MinerUApiParser, *, store) -> None:
+async def run_parse_task(task_id: str, document_id: str, parser: DocumentParser, *, store) -> None:
     document = store.get_document(document_id)
     if document is None:
         await store.update_task(task_id, status="failed", error=f"Document not found: {document_id}")

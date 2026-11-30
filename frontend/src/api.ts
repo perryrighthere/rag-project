@@ -58,7 +58,7 @@ export type Doc = {
   chunk_count: number;
   metadata: Record<string, unknown>;
   error?: string;
-  parsed_document?: { markdown_text: string };
+  parsed_document?: { markdown_text: string; parser?: string; parse_options?: { extractor?: string; fallback_reason?: string; warnings?: string[] } };
 };
 export type Task = {
   task_id: string;

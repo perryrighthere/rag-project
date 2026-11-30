@@ -45,23 +45,23 @@ Each conversation binds to one KB. Auto-intent resolves the first turn and fixes
 
 Runs use in-process background tasks. Shutdown cancels active work. By default startup replaces the entire workspace with demo data; with `DEMO_RESET_ON_STARTUP=false`, startup marks unfinished persisted runs failed. There is no checkpoint/resume or multi-worker job coordination. Run one API worker, as in the existing local deployment. This remains a trusted local workspace without user authentication.
 
-## Optional Pi coding specialist
+## Pi coding specialist
 
 `langgraph_pi` runs Query Analyst → Evidence Mapper → Pi Analyst → Answer Writer → Citation Reviewer. Pi can calculate or compare supplied evidence with code. Both final roles receive the original retrieved context and Pi's analysis. Pi's structured result can cite only IDs from that retrieved set. This validates provenance, not the factual correctness of arbitrary generated text.
 
 The private Node runner pins `@earendil-works/pi-coding-agent` 1.6.1. Each job uses a fresh in-memory session, explicit model configuration, an empty resource loader, and four custom tools: sandbox read, write, edit and bash. It does not discover local Pi settings, skills, extensions or MCP servers.
 
-Set a random `PI_RUNNER_TOKEN` of at least 24 characters, plus `PI_BASE_URL`, `PI_MODEL`, and `PI_API_KEY` for a streaming OpenAI-compatible model supporting tool calls. Then run:
+Pi starts with the default Compose stack. In **Settings → Agents & Pi**, configure **Pi model base URL**, **Pi model** and **Pi model API key** for a streaming OpenAI-compatible model supporting tool calls, then save. New jobs use the saved configuration without restarting the runner; in-flight jobs retain their configuration. Alternatively set `PI_BASE_URL`, `PI_MODEL`, and `PI_API_KEY` in `.env`. Then run:
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.pi.yml --profile pi up --build
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-The overlay builds a Python 3.12 sandbox image with NumPy and pandas, and starts the runner with no published port. Only the trusted runner mounts Docker's socket; the API and generated-code containers do not. Runner endpoints require the shared token. The token protects this private service; it is not a replacement for application authentication.
+The default stack builds a Python 3.12 sandbox image with NumPy and pandas, and starts the runner with no published port. Only the trusted runner mounts Docker's socket; the API and generated-code containers do not. Runner endpoints require the shared token. When `PI_RUNNER_TOKEN` is blank, the runner generates a random token in the persistent `pi_auth` volume; the API reads this volume through a read-only mount. Explicit tokens must have at least 24 characters and match on both services. The runner is healthy before model setup so the frontend can be used to configure it; Pi remains unavailable until model settings and the sandbox are ready. The token protects this private service; it is not a replacement for application authentication.
 
 Defaults are two concurrent runs, 180 seconds per run, 30 seconds per command, 20 tool calls, one CPU, 512 MB memory, 64 process IDs, and a 64 MB workspace. Containers have no network, run as UID 10001, have a read-only root, drop capabilities, and use `no-new-privileges`. Only copied evidence enters their temporary workspace; model credentials remain in the runner. A separate 16 MB temporary directory supports Python tools. The Python adapter's timeout setting may shorten its wait; the runner always enforces its independent 180-second deadline.
 
-The runner's authenticated job protocol is `POST /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` and `GET /health`. Busy admission returns 429. Model configuration, tool failures and unavailable Docker cause an explicit failure, never host execution or a different QA mode. Bounded tool inputs/outputs appear in conversation progress and experiment exports. No chain-of-thought stream is recorded. Workspaces and generated files are ephemeral.
+The runner's authenticated job protocol is `POST /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` and `GET /health`. Busy admission returns 429. Model configuration errors, tool failures and unavailable Docker cause an explicit failure, never host execution or a different QA mode. Bounded tool inputs/outputs appear in conversation progress and experiment exports. No chain-of-thought stream is recorded. Workspaces and generated files are ephemeral.
 
 Cancellation, timeout, failure and shutdown remove the execution container. Startup removes leftover containers bearing the dedicated Pi sandbox label; run only one runner against a Docker daemon. Finished runner records expire after ten minutes; SQL remains the source of truth for completed conversation results and reports.
 

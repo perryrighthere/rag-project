@@ -683,6 +683,6 @@ Startup installs 13 fictional documents, 44 browsable chunks, and 13 guided scen
 - `/demo` exposes reset/cleanup/indexing progress. Failed external cleanup keeps the app read-only; restore the indicated service and restart. `DEMO_AUTO_INDEX=false` skips automatic indexing while retaining chunks for browsing. When indexing fails, inspect the failed task and index documents from Knowledge.
 - Live run events use `/runs/{run_id}/events` (SSE with replay cursors); polling remains a fallback. Runs execute in-process and cannot resume after a restart.
 
-For Pi, rebuild and start the private runner with `docker-compose.pi.yml` and configure its model and token as described in [the workspace guide](docs/workspace_modernization.md). An unconfigured runner is shown as unavailable, with no simulated tool execution.
+The default Compose stack starts the private Pi runner and builds its sandbox image. Configure the Pi model base URL, model and API key in **Settings → Agents & Pi**; changes apply to new jobs without a runner restart. A persistent shared authentication token is generated automatically unless `PI_RUNNER_TOKEN` is explicitly supplied. See [the workspace guide](docs/workspace_modernization.md). Until a model is configured, Pi is shown as unavailable.
 
 If the API runs directly in Python on the host, add `-f docker-compose.pi.host.yml` to the Pi Compose command and set `PI_RUNNER_URL=http://127.0.0.1:8081`. This optional overlay publishes only the private runner's authenticated loopback port. The regular Compose deployment keeps the runner unexposed.

@@ -188,3 +188,35 @@ async def test_empty_model_output_is_a_failure_not_an_empty_handoff():
             await client.generate_text('Map the evidence')
     finally: observer.reset(token)
     assert events[0][1]['status'] == 'failed'
+
+
+@pytest.mark.asyncio
+async def test_frontend_pi_model_configuration_is_forwarded_per_job():
+    import json
+    settings = SimpleNamespace(pi_runner_url='http://runner', pi_runner_token='shared-token', pi_run_timeout=1,
+                               pi_base_url='http://model/v1', pi_model='configured-pi', pi_api_key='private-key')
+    def handler(request):
+        if request.method == 'POST':
+            payload = json.loads(request.content)
+            assert payload['model_config'] == {'base_url': 'http://model/v1', 'model': 'configured-pi', 'api_key': 'private-key'}
+            assert 'private-key' not in json.dumps(payload['evidence'])
+            return httpx.Response(202, json={})
+        return httpx.Response(200, json={'status': 'succeeded', 'result': {'analysis': '60', 'chunk_ids': ['c1']}})
+    result = await PiRunnerClient(settings, transport=httpx.MockTransport(handler)).analyze(
+        query='Remaining?', documents=[document()], evidence_map='budget')
+    assert result.analysis == '60'
+
+
+def test_pi_configuration_is_editable_and_secret_is_redacted(monkeypatch):
+    from rag_project.core.config import Settings
+    from rag_project.core.runtime_settings import public_settings, _validate
+    settings = Settings(_env_file=None, pi_base_url='http://model/v1', pi_model='pi-test', pi_api_key='private-key')
+    monkeypatch.setattr('rag_project.core.config.get_settings', lambda: settings)
+    monkeypatch.setattr('rag_project.core.runtime_settings._read', lambda: {'pi_base_url': 'http://model/v1', 'pi_model': 'pi-test', 'pi_api_key': 'private-key'})
+    result = public_settings()
+    assert result['values']['pi_model'] == 'pi-test'
+    assert result['secrets']['pi_api_key'] is True
+    assert 'pi_api_key' not in result['values']
+    assert 'private-key' not in str(result)
+    with pytest.raises(ValueError):
+        _validate({'pi_base_url': 'file:///tmp/model'})
