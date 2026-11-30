@@ -1,16 +1,14 @@
-from typing import Any, Callable, TypedDict
+import asyncio
+from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
 
 from rag_project.chunking import ChunkRecord, MarkdownChunker, normalize_markdown
 from rag_project.core.config import get_settings
-from rag_project.embeddings import OpenAICompatibleEmbeddingClient
 from rag_project.parsers import MinerUApiParser, ParseOptions, ParsedDocument, UploadedFile
+from rag_project.services.indexing import DocumentIndexer, EmbeddedChunks, EmbeddingClientFactory
 from rag_project.services.store import Store
 from rag_project.vectorstores import MilvusVectorStoreAdapter
-
-
-EmbeddingClientFactory = Callable[[], OpenAICompatibleEmbeddingClient]
 
 
 class IngestionState(TypedDict, total=False):
@@ -42,8 +40,9 @@ class IngestionGraph:
     ):
         self.store = store
         self.parser = parser
-        self.embedding_client_factory = embedding_client_factory
-        self.vector_store = vector_store
+        self.indexer = DocumentIndexer(
+            store=store, embedding_client_factory=embedding_client_factory, vector_store=vector_store,
+        )
         self._app = self._build_graph().compile()
 
     async def run(self, *, task_id: str, document_id: str) -> IngestionState:
@@ -170,7 +169,8 @@ class IngestionGraph:
         parsed = state["parsed_document"]
         if parsed is None:
             raise ValueError("parsed_document is missing")
-        chunks = MarkdownChunker(knowledge_base.chunking_config).chunk_parsed_document(
+        chunks = await asyncio.to_thread(
+            MarkdownChunker(knowledge_base.chunking_config).chunk_parsed_document,
             parsed,
             kb_id=document.kb_id,
             document_id=document.document_id,
@@ -181,47 +181,32 @@ class IngestionGraph:
 
     async def _embed_chunks(self, state: IngestionState) -> dict[str, Any]:
         await self.store.update_document(state["document_id"], status="embedding")
-        embedding_client = self.embedding_client_factory()
-        await self.store.bind_embedding(state["kb_id"], embedding_client.config.model, embedding_client.config.dim)
         knowledge_base = self.store.get_knowledge_base(state["kb_id"])
-        await self.vector_store.ensure_collection(embedding_dim=embedding_client.config.dim,
-            embedding_model=embedding_client.config.model, metadata_schema=knowledge_base.metadata_schema)
-        chunks = [
-            chunk.model_copy(
-                update={
-                    "embedding_model": embedding_client.config.model,
-                    "embedding_dim": embedding_client.config.dim,
-                }
-            )
-            for chunk in state.get("chunks", [])
-        ]
-        vectors = await embedding_client.embed_documents([chunk.text for chunk in chunks])
-        return {"chunks": chunks, "vectors": vectors, "embedding_model": embedding_client.config.model,
-                "embedding_dim": embedding_client.config.dim}
+        if knowledge_base is None:
+            raise KeyError(f"Knowledge base not found: {state['kb_id']}")
+        batch = await self.indexer.embed(
+            state.get("chunks", []), kb_id=state["kb_id"], metadata_schema=knowledge_base.metadata_schema,
+        )
+        return {"chunks": batch.chunks, "vectors": batch.vectors,
+                "embedding_model": batch.embedding_model, "embedding_dim": batch.embedding_dim}
 
     async def _upsert_milvus(self, state: IngestionState) -> dict[str, Any]:
         document = self.store.get_document(state["document_id"])
-        knowledge_base = self.store.get_knowledge_base(state["kb_id"])
         if document is None:
             raise KeyError(f"Document not found: {state['document_id']}")
+        knowledge_base = self.store.get_knowledge_base(state["kb_id"])
         if knowledge_base is None:
             raise KeyError(f"Knowledge base not found: {state['kb_id']}")
-        chunks = state.get("chunks", [])
-        vectors = state.get("vectors", [])
-        await self.vector_store.delete_document_chunks(kb_id=document.kb_id, document_id=document.document_id)
-        await self.vector_store.upsert_chunks(
-            chunks,
-            vectors,
-            metadata_schema=knowledge_base.metadata_schema,
-            embedding_dim=state["embedding_dim"],
-            embedding_model=state["embedding_model"],
+        await self.indexer.replace(
+            EmbeddedChunks(state.get("chunks", []), state.get("vectors", []),
+                           state["embedding_model"], state["embedding_dim"]),
+            kb_id=state["kb_id"], document_id=state["document_id"], metadata_schema=knowledge_base.metadata_schema,
         )
-        await self.store.replace_document_chunks(document.document_id, chunks)
         return {}
 
     async def _verify_index(self, state: IngestionState) -> dict[str, Any]:
         expected = len(state.get("chunks", []))
-        actual = len(self.store.list_document_chunks(state["document_id"]))
+        actual = self.store.count_document_chunks(state["document_id"])
         if actual != expected:
             raise ValueError(f"indexed chunk count mismatch: expected {expected}, got {actual}")
         return {}
@@ -230,11 +215,11 @@ class IngestionGraph:
         document = self.store.get_document(state["document_id"])
         if document is None:
             raise KeyError(f"Document not found: {state['document_id']}")
-        chunks = self.store.list_document_chunks(document.document_id)
+        chunk_count = len(state.get("chunks", []))
         await self.store.update_document(
             document.document_id,
             status="indexed",
-            chunk_count=len(chunks),
+            chunk_count=chunk_count,
             embedding_model=state["embedding_model"],
             embedding_dim=state["embedding_dim"],
             error=None,
@@ -243,7 +228,7 @@ class IngestionGraph:
             state["task_id"],
             status="succeeded",
             result={**(self.store.get_task(state["task_id"]).result or {}), "stage": "indexed",
-                    "chunk_count": len(chunks), "embedding_model": state["embedding_model"]},
+                    "chunk_count": chunk_count, "embedding_model": state["embedding_model"]},
         )
         return {}
 

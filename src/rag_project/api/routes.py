@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
@@ -29,11 +30,11 @@ from rag_project.api.schemas import (
 from rag_project.chunking import MarkdownChunker
 from rag_project.core.config import get_settings
 from rag_project.db import get_store
-from rag_project.embeddings import OpenAICompatibleEmbeddingClient
 from rag_project.knowledge_base import MetadataValidationError
 from rag_project.parsers import MinerUApiParser, ParseOptions, UploadedFile as ParserUploadedFile
 from rag_project.qa import QAOrchestratorError
 from rag_project.retrieval.intent import IntentRequest, IntentPlan, IntentError
+from rag_project.services.indexing import DocumentIndexer, EmbeddingClientFactory
 from rag_project.vectorstores import MilvusVectorStoreAdapter
 
 
@@ -45,8 +46,7 @@ def _store():
 
 
 def _require_idle(document_id: str) -> None:
-    if any(task.document_id == document_id and task.status in {"pending", "running"}
-           for task in _store().tasks.values()):
+    if _store().has_active_tasks(document_id):
         raise HTTPException(status_code=409, detail="Document has an active task; wait for it to finish.")
 
 
@@ -166,9 +166,7 @@ async def list_documents(kb_id: str) -> list[DocumentRecord]:
 @router.get("/knowledge-bases/{kb_id}/tasks", response_model=list[TaskRecord])
 async def list_knowledge_base_tasks(kb_id: str) -> list[TaskRecord]:
     await get_knowledge_base(kb_id)
-    document_ids = {document.document_id for document in _store().list_documents(kb_id)}
-    return sorted((task for task in _store().tasks.values() if task.document_id in document_ids),
-                  key=lambda task: task.created_at, reverse=True)
+    return _store().list_tasks(kb_id=kb_id)
 
 
 @router.get("/documents/{document_id}/chunks", response_model=DocumentChunksResponse)
@@ -476,74 +474,57 @@ async def _run_parse_task(task_id: str, document_id: str, parser: MinerUApiParse
 async def _run_index_task(
     task_id: str,
     document_id: str,
-    embedding_client_factory,
+    embedding_client_factory: EmbeddingClientFactory,
     vector_store: MilvusVectorStoreAdapter,
 ) -> None:
-    document = _store().get_document(document_id)
+    store = _store()
+    indexer = DocumentIndexer(store=store, embedding_client_factory=embedding_client_factory, vector_store=vector_store)
+    document = store.get_document(document_id)
     if document is None:
-        await _store().update_task(task_id, status="failed", error=f"Document not found: {document_id}")
+        await store.update_task(task_id, status="failed", error=f"Document not found: {document_id}")
         return
-    knowledge_base = _store().get_knowledge_base(document.kb_id)
+    knowledge_base = store.get_knowledge_base(document.kb_id)
     if knowledge_base is None:
-        await _store().update_task(task_id, status="failed", error=f"Knowledge base not found: {document.kb_id}")
+        await store.update_task(task_id, status="failed", error=f"Knowledge base not found: {document.kb_id}")
         return
     assert document.parsed_document is not None
 
-    await _store().update_task(task_id, status="running", result={"stage": "chunk_document"})
+    await store.update_task(task_id, status="running", result={"stage": "chunk_document"})
     try:
         source_uri = document.parsed_document.source_uri or _source_uri(document.parsed_document.markdown_object_key)
         chunker = MarkdownChunker(knowledge_base.chunking_config)
-        chunks = chunker.chunk_parsed_document(
+        chunks = await asyncio.to_thread(
+            chunker.chunk_parsed_document,
             document.parsed_document,
             kb_id=document.kb_id,
             document_id=document.document_id,
             document_metadata=document.metadata,
             source_uri=source_uri,
         )
-        await _store().update_document(document_id, status="embedding")
-        await _store().update_task(task_id, result={"stage": "embed_chunks"})
-        embedding_client: OpenAICompatibleEmbeddingClient = embedding_client_factory()
-        await _store().bind_embedding(document.kb_id, embedding_client.config.model, embedding_client.config.dim)
-        await vector_store.ensure_collection(embedding_dim=embedding_client.config.dim,
-            embedding_model=embedding_client.config.model, metadata_schema=knowledge_base.metadata_schema)
-        vectors = await embedding_client.embed_documents([chunk.text for chunk in chunks])
-        chunks = [
-            chunk.model_copy(
-                update={
-                    "embedding_model": embedding_client.config.model,
-                    "embedding_dim": embedding_client.config.dim,
-                }
-            )
-            for chunk in chunks
-        ]
+        await store.update_document(document_id, status="embedding")
+        await store.update_task(task_id, result={"stage": "embed_chunks"})
+        batch = await indexer.embed(chunks, kb_id=document.kb_id, metadata_schema=knowledge_base.metadata_schema)
 
-        await _store().update_document(document_id, status="embedding")
-        await _store().update_task(task_id, result={"stage": "upsert_milvus"})
-        await vector_store.delete_document_chunks(kb_id=document.kb_id, document_id=document.document_id)
-        await vector_store.upsert_chunks(
-            chunks,
-            vectors,
-            metadata_schema=knowledge_base.metadata_schema,
-            embedding_dim=embedding_client.config.dim,
-            embedding_model=embedding_client.config.model,
+        await store.update_task(task_id, result={"stage": "upsert_milvus"})
+        chunks = await indexer.replace(
+            batch, kb_id=document.kb_id, document_id=document_id, metadata_schema=knowledge_base.metadata_schema,
         )
-        chunks = await _store().replace_document_chunks(document_id, chunks)
-        await _store().update_document(
+        await store.update_document(
             document_id,
             status="indexed",
             chunk_count=len(chunks),
-            embedding_model=embedding_client.config.model,
-            embedding_dim=embedding_client.config.dim,
+            embedding_model=batch.embedding_model,
+            embedding_dim=batch.embedding_dim,
             error=None,
         )
-        await _store().update_task(
+        await store.update_task(
             task_id,
             status="succeeded",
-            result={"stage": "indexed", "chunk_count": len(chunks), "embedding_model": embedding_client.config.model},
+            result={"stage": "indexed", "chunk_count": len(chunks), "embedding_model": batch.embedding_model},
         )
     except Exception as exc:
-        await _store().update_document(document_id, status="failed", error=str(exc))
-        await _store().update_task(task_id, status="failed", error=str(exc))
+        await store.update_document(document_id, status="failed", error=str(exc))
+        await store.update_task(task_id, status="failed", error=str(exc))
 
 
 def _source_uri(object_key: str) -> str:

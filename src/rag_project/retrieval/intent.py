@@ -1,5 +1,6 @@
 """LLM query planning; only validated structured filters cross this boundary."""
 import json
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -53,9 +54,12 @@ class IntentPlan(IntentDecision):
 
 
 def build_catalog(store):
+    documents_by_kb = defaultdict(list)
+    for document in store.list_document_metadata():
+        documents_by_kb[document.kb_id].append(document)
     catalog = []
     for kb in store.list_knowledge_bases():
-        docs = [doc for doc in store.list_documents(kb.kb_id) if doc.status != "deleted"]
+        docs = documents_by_kb[kb.kb_id]
         fields = []
         for field in kb.metadata_schema.fields:
             if not field.filterable:

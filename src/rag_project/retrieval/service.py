@@ -67,7 +67,7 @@ class KnowledgeBaseRetriever:
             metadata_schema=self.metadata_schema_for(kb_id),
             filters=filters,
         )
-        active_ids = [record.document_id for record in self.store.list_documents(kb_id) if record.status == "indexed"]
+        active_ids = self.store.list_indexed_document_ids(kb_id)
         # Database state is authoritative, including logical deletion and failed reindexing.
         return f"{expression} and document_id in {json.dumps(active_ids, ensure_ascii=False)}" if active_ids else f'{expression} and document_id == ""'
 
@@ -82,7 +82,7 @@ class KnowledgeBaseRetriever:
         knowledge_base = self.store.get_knowledge_base(kb_id)
         if knowledge_base is None:
             raise KeyError(kb_id)
-        if not any(record.status == "indexed" for record in self.store.list_documents(kb_id)):
+        if not self.store.has_indexed_documents(kb_id):
             return []
         client = self.embedding_client_factory()
         if (knowledge_base.embedding_model, knowledge_base.embedding_dim) != (client.config.model, client.config.dim):
@@ -95,7 +95,9 @@ class KnowledgeBaseRetriever:
             top_k=top_k,
         )
         # Recheck after network I/O so a document deleted during search is excluded too.
-        active_ids = {record.document_id for record in self.store.list_documents(kb_id) if record.status == "indexed"}
+        active_ids = set(self.store.list_indexed_document_ids(
+            kb_id, document_ids={match.document_id for match in matches},
+        ))
         return [_search_match_to_document(match) for match in matches if match.document_id in active_ids]
 
     async def rerank_documents(

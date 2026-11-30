@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.exc import IntegrityError
 
 from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
 from rag_project.chunking import ChunkRecord, ChunkingConfig
@@ -117,3 +118,32 @@ async def test_embedding_binding_is_immutable_and_deleted_document_cannot_be_rev
     await db_store.update_document("doc", status="indexed", chunk_count=100)
     assert db_store.get_document("doc").status == "deleted"
     assert db_store.get_document("doc").chunk_count == 0
+
+
+@pytest.mark.asyncio
+async def test_bulk_chunk_replacement_preserves_fields_and_rolls_back_all_batches(db_store):
+    await db_store.add_knowledge_base(KnowledgeBaseRecord(kb_id="kb", name="test"))
+    await db_store.add_document(DocumentRecord(document_id="doc", kb_id="kb", filename="a.md"))
+    original = ChunkRecord(chunk_id="original", kb_id="kb", document_id="doc", chunk_index=0, text="old")
+    await db_store.replace_document_chunks("doc", [original])
+    chunks = [ChunkRecord(chunk_id=f"c{index}", kb_id="kb", document_id="doc", chunk_index=99,
+        text=f"text {index}", metadata={"tags": ["example"]}, heading_path="Title > Section",
+        page_start=2 if index % 2 else None, source_uri="minio://bucket/doc.md",
+        embedding_model="model", embedding_dim=2) for index in range(1001)]
+
+    # A duplicate in the second batch must roll back the deletion and first batch too.
+    invalid = [*chunks[:1000], chunks[0]]
+    with pytest.raises(IntegrityError):
+        await db_store.replace_document_chunks("doc", invalid)
+    assert [chunk.chunk_id for chunk in db_store.list_document_chunks("doc")] == ["original"]
+
+    result = await db_store.replace_document_chunks("doc", chunks)
+    saved = db_store.list_document_chunks("doc")
+    assert db_store.count_document_chunks("doc") == 1001
+    assert [chunk.chunk_index for chunk in saved] == list(range(1001))
+    assert [chunk.model_dump(exclude={"created_at"}) for chunk in saved] == [
+        chunk.model_dump(exclude={"created_at"}) for chunk in result
+    ]
+    assert chunks[0].chunk_index == 99  # The caller's records are not mutated.
+    assert await db_store.replace_document_chunks("doc", []) == []
+    assert db_store.count_document_chunks("doc") == 0

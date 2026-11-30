@@ -1,7 +1,7 @@
-from rag_project.services.store import Store
+from rag_project.services.store import ACTIVE_TASK_STATUSES, Store
 
 
-INTERRUPTED_TASK_STATUSES = {"pending", "running"}
+INTERRUPTED_TASK_STATUSES = ACTIVE_TASK_STATUSES
 INTERRUPTED_DOCUMENT_STATUSES = {"parsing", "chunking", "embedding"}
 INTERRUPTED_TASK_ERROR = "Task was interrupted by an application restart. Re-run the operation."
 
@@ -13,9 +13,7 @@ async def mark_interrupted_tasks_failed(store: Store) -> int:
     existing background coroutines are gone even though their database rows remain.
     """
     count = 0
-    for task in list(store.tasks.values()):
-        if task.status not in INTERRUPTED_TASK_STATUSES:
-            continue
+    for task in store.list_tasks(statuses=INTERRUPTED_TASK_STATUSES):
         await store.update_task(task.task_id, status="failed", error=INTERRUPTED_TASK_ERROR)
         count += 1
         if not task.document_id:

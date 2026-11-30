@@ -1,8 +1,10 @@
 import asyncio
+from collections.abc import Collection
 from datetime import datetime, timezone
 
 from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
 from rag_project.chunking import ChunkRecord
+from rag_project.services.store import ACTIVE_TASK_STATUSES, DocumentMetadata
 
 
 class InMemoryStore:
@@ -14,6 +16,37 @@ class InMemoryStore:
         self.chunks: dict[str, ChunkRecord] = {}
         self.tasks: dict[str, TaskRecord] = {}
         self._lock = asyncio.Lock()
+
+    def list_document_metadata(self) -> list[DocumentMetadata]:
+        return [DocumentMetadata(doc.document_id, doc.kb_id, doc.status, dict(doc.metadata))
+                for doc in self.documents.values() if doc.status != "deleted"]
+
+    def list_indexed_document_ids(
+        self, kb_id: str, *, document_ids: Collection[str] | None = None,
+    ) -> list[str]:
+        candidates = set(document_ids) if document_ids is not None else None
+        return [doc.document_id for doc in sorted(self.documents.values(), key=lambda doc: doc.created_at)
+                if doc.kb_id == kb_id and doc.status == "indexed"
+                and (candidates is None or doc.document_id in candidates)]
+
+    def has_indexed_documents(self, kb_id: str) -> bool:
+        return any(doc.kb_id == kb_id and doc.status == "indexed" for doc in self.documents.values())
+
+    def has_active_tasks(self, document_id: str) -> bool:
+        return any(task.document_id == document_id and task.status in ACTIVE_TASK_STATUSES
+                   for task in self.tasks.values())
+
+    def list_tasks(
+        self, *, kb_id: str | None = None, statuses: Collection[str] | None = None,
+    ) -> list[TaskRecord]:
+        ids = {doc.document_id for doc in self.documents.values() if doc.kb_id == kb_id}
+        return sorted((task for task in self.tasks.values()
+                       if (kb_id is None or task.document_id in ids)
+                       and (statuses is None or task.status in statuses)),
+                      key=lambda task: task.created_at, reverse=True)
+
+    def count_document_chunks(self, document_id: str) -> int:
+        return sum(chunk.document_id == document_id for chunk in self.chunks.values())
 
     def list_documents(self, kb_id: str) -> list[DocumentRecord]:
         return [record for record in self.documents.values() if record.kb_id == kb_id]

@@ -74,6 +74,21 @@ src/rag_project/
   services/   store 契约与测试用内存实现
 ```
 
+`services/indexing.py` 统一独立索引与入库图中的 Embedding 校验、模型绑定和向量/SQL 写入。
+检索仅查询有效文档 ID，并在 Milvus 返回后重新核验命中文档的状态；Intent 目录仅加载元数据，
+避免读取上传文件和解析全文。任务检查与列表查询由 SQL 按范围过滤，Chunk 使用分批事务写入。
+
+可在仓库根目录运行本地数据库性能基准，无需模型服务或读取开发数据库：
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/benchmark_store.py
+```
+
+基准在临时内存 SQLite 中创建 10 个知识库、300 份文档（每份 32 KiB 原文件和 16 KiB Markdown），
+测量过滤构造、Intent 目录构造和 1,000 个 Chunk 替换的七次运行中位数及 Python 峰值分配。
+结果仅用于比较数据库路径，不代表真实模型调用或端到端检索耗时。正确性测试同时检查轻量查询、
+批量写入回滚，以及错误向量返回时保留原索引的行为。
+
 ## 配置
 
 配置可通过环境变量或 `.env` 提供：

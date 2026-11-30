@@ -1,8 +1,8 @@
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select, update, and_, or_
+from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
@@ -10,6 +10,7 @@ from rag_project.chunking import ChunkRecord, ChunkingConfig
 from rag_project.db.models import ChunkModel, DocumentModel, IngestionTaskModel, KnowledgeBaseModel
 from rag_project.knowledge_base import MetadataSchema
 from rag_project.parsers import ParsedDocument
+from rag_project.services.store import ACTIVE_TASK_STATUSES, DocumentMetadata
 
 
 SessionFactory = Callable[[], Session]
@@ -24,6 +25,58 @@ class SQLAlchemyStore:
 
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
+
+    def list_document_metadata(self) -> list[DocumentMetadata]:
+        with self._session_factory() as session:
+            rows = session.execute(select(
+                DocumentModel.id, DocumentModel.kb_id, DocumentModel.status, DocumentModel.metadata_json,
+            ).where(DocumentModel.status != "deleted")).all()
+            return [DocumentMetadata(row.id, row.kb_id, row.status, dict(row.metadata_json or {})) for row in rows]
+
+    def list_indexed_document_ids(
+        self, kb_id: str, *, document_ids: Collection[str] | None = None,
+    ) -> list[str]:
+        if document_ids is not None and not document_ids:
+            return []
+        statement = select(DocumentModel.id).where(
+            DocumentModel.kb_id == kb_id, DocumentModel.status == "indexed",
+        ).order_by(DocumentModel.created_at)
+        if document_ids is not None:
+            statement = statement.where(DocumentModel.id.in_(document_ids))
+        with self._session_factory() as session:
+            return list(session.scalars(statement))
+
+    def has_indexed_documents(self, kb_id: str) -> bool:
+        with self._session_factory() as session:
+            return bool(session.scalar(select(select(DocumentModel.id).where(
+                DocumentModel.kb_id == kb_id, DocumentModel.status == "indexed",
+            ).exists())))
+
+    def has_active_tasks(self, document_id: str) -> bool:
+        with self._session_factory() as session:
+            return bool(session.scalar(select(select(IngestionTaskModel.id).where(
+                IngestionTaskModel.document_id == document_id,
+                IngestionTaskModel.status.in_(ACTIVE_TASK_STATUSES),
+            ).exists())))
+
+    def list_tasks(
+        self, *, kb_id: str | None = None, statuses: Collection[str] | None = None,
+    ) -> list[TaskRecord]:
+        statement = select(IngestionTaskModel)
+        if kb_id is not None:
+            statement = statement.join(DocumentModel).where(DocumentModel.kb_id == kb_id)
+        if statuses is not None:
+            statement = statement.where(IngestionTaskModel.status.in_(statuses))
+        with self._session_factory() as session:
+            return [_task_to_record(row) for row in session.scalars(
+                statement.order_by(IngestionTaskModel.created_at.desc())
+            )]
+
+    def count_document_chunks(self, document_id: str) -> int:
+        with self._session_factory() as session:
+            return session.scalar(select(func.count()).select_from(ChunkModel).where(
+                ChunkModel.document_id == document_id,
+            ))
 
     def list_documents(self, kb_id: str) -> list[DocumentRecord]:
         with self._session_factory() as session:
@@ -189,13 +242,17 @@ class SQLAlchemyStore:
             return _document_to_record(model)
 
     async def replace_document_chunks(self, document_id: str, chunks: list[ChunkRecord]) -> list[ChunkRecord]:
+        indexed = [chunk.model_copy(update={"chunk_index": index}) for index, chunk in enumerate(chunks)]
         with self._session_factory() as session:
-            session.query(ChunkModel).filter(ChunkModel.document_id == document_id).delete()
-            for index, chunk in enumerate(chunks):
-                indexed = chunk.model_copy(update={"chunk_index": index})
-                session.add(_chunk_to_model(indexed))
+            session.execute(delete(ChunkModel).where(ChunkModel.document_id == document_id))
+            # Bound each batch without allocating ORM objects or re-reading all chunk text.
+            for start in range(0, len(indexed), 1000):
+                session.execute(
+                    insert(ChunkModel).execution_options(render_nulls=True),
+                    [_chunk_to_values(chunk) for chunk in indexed[start:start + 1000]],
+                )
             session.commit()
-        return self.list_document_chunks(document_id)
+        return indexed
 
     def list_document_chunks(self, document_id: str) -> list[ChunkRecord]:
         with self._session_factory() as session:
@@ -284,8 +341,8 @@ def _document_to_record(model: DocumentModel) -> DocumentRecord:
     )
 
 
-def _chunk_to_model(record: ChunkRecord) -> ChunkModel:
-    return ChunkModel(
+def _chunk_to_values(record: ChunkRecord) -> dict[str, Any]:
+    return dict(
         id=record.chunk_id,
         kb_id=record.kb_id,
         document_id=record.document_id,

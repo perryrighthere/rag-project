@@ -1,5 +1,7 @@
 # RAG 项目技术架构文档
 
+> 实现更新（2026-11）：检索的文档状态检查使用 SQL ID 投影与 EXISTS；网络调用后仅复核本次命中的文档，仍保持知识库隔离及删除排除。Intent 目录通过一次非删除文档 metadata 投影和一次知识库查询构建，不读取上传文件或解析全文。任务查询在 SQL 中按知识库/状态过滤。独立索引与 Ingestion Graph 共用 `services/indexing.py` 的模型校验、Embedding 及索引替换逻辑；切分在线程中执行，SQL 片段按批量事务写入，图中的核验使用 SQL COUNT。接口响应格式和进程内任务机制保持不变；不提供跨 Milvus/SQL 原子事务或断点续跑。
+
 > 实现更新（2026-09）：新增 `/workbench/` 原生网页、固定校园制度教学集、`/teaching/*` 实验接口及 `experiment_reports` 报告表。固定数据直接导入预解析 Markdown，不调用 MinerU/MinIO。检索以数据库中 `indexed` 文档为准，排除逻辑删除，并校验知识库及 collection 的 Embedding 模型与维度。旧 collection 需换名重建；详见 `docs/classroom_workbench.md`。以下主体仍含早期规划，不代表 checkpoint、迁移、引用校验等已经实现。
 
 > 工作台也支持自定义文件上传：复用现有上传、parse/index/ingest 接口，按 schema 生成 metadata 输入字段，通过 `/knowledge-bases/{kb_id}/tasks` 查询阶段和错误。Ingestion Graph 将当前节点、MinerU 进度及失败节点写入任务结果；任务依旧使用进程内 BackgroundTasks。
