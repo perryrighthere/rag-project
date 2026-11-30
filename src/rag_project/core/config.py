@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     app_env: str = "local"
     api_prefix: str = ""
     database_url: str = "sqlite+pysqlite:///./rag_project.db"
+    # This workspace is a repeatable showcase. Disable explicitly for durable deployments.
+    demo_reset_on_startup: bool = True
+    demo_auto_index: bool = True
 
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "minioadmin"
@@ -60,9 +63,13 @@ class Settings(BaseSettings):
     chat_timeout: float = 60.0
     chat_temperature: float = 0.2
     chat_max_tokens: int = 1200
+    chat_extra_body: dict = Field(default_factory=dict)
 
-    qa_orchestrator: Literal["single", "langgraph_multi", "crewai", "autogen"] = "single"
+    qa_orchestrator: Literal["single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"] = "single"
     qa_agent_max_rounds: int = 3
+    pi_runner_url: str | None = None
+    pi_runner_token: str | None = None
+    pi_run_timeout: float = Field(default=180, ge=1, le=600)
 
 
 @lru_cache

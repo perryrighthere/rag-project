@@ -1,11 +1,14 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+import asyncio
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 
 from rag_project.api.dependencies import get_qa_graph, get_retriever
 from rag_project.api.routes import router
+from rag_project.api.conversations import router as conversation_router, service as conversation_service
 from rag_project.core.config import get_settings
 from rag_project.db import create_db_and_tables, get_store
 from rag_project.mcp import build_mcp_server
@@ -27,14 +30,53 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with mcp_server.session_manager.run():
-            await mark_interrupted_tasks_failed(get_store())
-            yield
+            bootstrap_task = None
+            if settings.demo_reset_on_startup:
+                from rag_project.api.dependencies import get_storage, get_vector_store, get_embedding_client
+                from rag_project.db.session import get_session_factory
+                from rag_project.demo.bootstrap import DemoBootstrap
+                bootstrap = DemoBootstrap(settings=settings, store=get_store(), sessions=get_session_factory(),
+                    storage=get_storage(), vectors=get_vector_store(), embedding_factory=get_embedding_client)
+                app.state.demo = bootstrap
+                await bootstrap.prepare()
+                bootstrap_task = asyncio.create_task(bootstrap.finish())
+            else:
+                await mark_interrupted_tasks_failed(get_store())
+                conversation_service().store.recover()
+            try:
+                yield
+            finally:
+                from rag_project.api.dependencies import close_clients
+                if bootstrap_task:
+                    # Wait for thread-backed cleanup before closing its clients.
+                    await bootstrap_task
+                await conversation_service().close()
+                conversation_service.cache_clear()
+                await close_clients()
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app.state.demo = None
+
+    @app.middleware("http")
+    async def demo_write_guard(request, call_next):
+        demo = app.state.demo
+        if demo and demo.blocks_writes and request.method not in {"GET", "HEAD", "OPTIONS"}:
+            return JSONResponse(status_code=503, content={"detail":
+                "Demo reset/indexing is incomplete. Browse sources and check /demo for progress."},
+                headers={"Retry-After": "5"})
+        return await call_next(request)
+
+    @app.get(f"{settings.api_prefix}/demo", tags=["demo"])
+    async def demo_status():
+        return app.state.demo.state if app.state.demo else {"enabled": False, "phase": "disabled", "collections": []}
     app.include_router(router, prefix=settings.api_prefix)
+    app.include_router(conversation_router, prefix=settings.api_prefix)
     app.include_router(teaching_router, prefix=settings.api_prefix)
-    app.mount(f"{settings.api_prefix}/workbench", StaticFiles(
-        directory=Path(__file__).parent / "teaching" / "static", html=True), name="workbench")
+    workspace = Path(__file__).parent / "workbench" / "dist"
+    # Source checkouts can run the legacy UI until `npm run build` has been run.
+    if not workspace.is_dir():
+        workspace = Path(__file__).parent / "teaching" / "static"
+    app.mount(f"{settings.api_prefix}/workbench", StaticFiles(directory=workspace, html=True), name="workbench")
     app.mount("/mcp", mcp_app)
     return app
 

@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from rag_project.chat import ChatConfig, OpenAICompatibleChatClient
 
 
-QAOrchestratorName = Literal["single", "langgraph_multi", "crewai", "autogen"]
+QAOrchestratorName = Literal["single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"]
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,10 @@ class QAOrchestratorError(RuntimeError):
 
 class QAOrchestratorDependencyError(QAOrchestratorError):
     """Raised when an optional multi-agent framework is not installed."""
+
+
+class QAOrchestratorBusyError(QAOrchestratorError):
+    """Optional executor has no free capacity; callers may retry."""
 
 
 class QAOrchestratorExecutionError(QAOrchestratorError):

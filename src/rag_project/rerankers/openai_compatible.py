@@ -23,6 +23,7 @@ class OpenAICompatibleReranker:
         if not config.model:
             raise ValueError("rerank model is required")
         self.config = config
+        self._client = httpx.AsyncClient(timeout=config.timeout)
 
     async def rerank(self, query: str, documents: list[Document], top_n: int) -> list[Document]:
         if not documents:
@@ -36,12 +37,14 @@ class OpenAICompatibleReranker:
             "return_documents": False,
         }
         headers = {"Authorization": f"Bearer {self.config.api_key}"}
-        async with httpx.AsyncClient(timeout=self.config.timeout) as client:
-            response = await client.post(self._endpoint(), json=payload, headers=headers)
-            response.raise_for_status()
-            ranked = self._parse_results(response.json(), documents)
+        response = await self._client.post(self._endpoint(), json=payload, headers=headers)
+        response.raise_for_status()
+        ranked = self._parse_results(response.json(), documents)
 
         return ranked[:top_n]
+
+    async def aclose(self):
+        await self._client.aclose()
 
     def as_runnable(self) -> Runnable:
         async def run(payload: dict) -> list[Document]:

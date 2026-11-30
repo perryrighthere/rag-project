@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord
+from rag_project.domain.records import DocumentRecord, KnowledgeBaseRecord
 from rag_project.chunking import ChunkingConfig
 from rag_project.parsers import ParsedDocument
 from rag_project.services.store import Store

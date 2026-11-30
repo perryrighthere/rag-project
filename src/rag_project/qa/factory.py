@@ -16,6 +16,8 @@ def create_qa_orchestrator(
 ) -> QAOrchestrator:
     if name == "single":
         return SingleQAOrchestrator(chat_client)
+    if name == "langgraph_pi":
+        return LangGraphMultiQAOrchestrator(chat_client=chat_client, max_rounds=max_rounds, use_pi=True)
     if name == "langgraph_multi":
         return LangGraphMultiQAOrchestrator(chat_client=chat_client, max_rounds=max_rounds)
     if name == "crewai":

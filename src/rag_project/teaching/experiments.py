@@ -7,7 +7,9 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator
 
 from rag_project.chat.openai_compatible import build_answer_prompt
-from rag_project.qa import create_qa_orchestrator
+from rag_project.graphs.qa import QAGraph
+from rag_project.qa.base import QAOrchestratorName
+from rag_project.services.query import resolve_intent
 from rag_project.retrieval.intent import IntentAgent
 from rag_project.qa.base import format_documents
 from rag_project.teaching.dataset import load_dataset
@@ -22,7 +24,7 @@ class ExperimentRequest(BaseModel):
     top_n: int = Field(default=4, ge=1, le=100)
     rerank: bool = True
     mode: Literal["search", "chat"] = "search"
-    orchestrator: Literal["single", "langgraph_multi"] = "single"
+    orchestrator: QAOrchestratorName = "single"
 
     @field_validator("query")
     @classmethod
@@ -66,18 +68,14 @@ async def run_experiment(payload, *, store, reports, retriever_factory, chat_fac
     reports.save(report)
     phase = "snapshot"
     try:
-        kb_id, filters, retrieval_query = payload.kb_id, payload.filters, payload.query
-        if payload.auto_intent:
-            phase = "intent"
-            if filters:
-                raise ValueError("智能模式自动生成过滤条件；手动条件请使用手动模式。")
-            stage = perf_counter()
-            plan = await IntentAgent(store=store, chat_factory=chat_factory).plan(payload.query)
+        phase = "intent"
+        stage = perf_counter()
+        plan, kb_id, filters = await resolve_intent(payload, lambda: IntentAgent(store=store, chat_factory=chat_factory))
+        retrieval_query = plan.retrieval_query if plan else payload.query
+        if plan:
             report["intent"] = plan.model_dump(mode="json")
             report["models"]["intent"] = plan.model
             report["timings_ms"]["intent"] = round((perf_counter() - stage) * 1000, 2)
-            plan.require_ready()
-            kb_id, filters, retrieval_query = plan.kb_id, plan.filters, plan.retrieval_query
         report["effective_request"] = {"kb_id": kb_id, "filters": filters, "retrieval_query": retrieval_query}
         phase = "snapshot"
         kb = store.get_knowledge_base(kb_id)
@@ -99,48 +97,49 @@ async def run_experiment(payload, *, store, reports, retriever_factory, chat_fac
                                  if doc.parsed_document and doc.parsed_document.parser == "teaching_fixture"]
             if all(item.get("dataset_sha256") == dataset["sha256"] for item in report["dataset"]):
                 report["reference_questions"] = [q for q in dataset["questions"] if q["query"] == payload.query]
-        phase = "retrieval"
-        retriever = retriever_factory()
-        report["filter_expr"] = retriever.build_filter_expr(kb_id=kb_id, filters=filters)
-        stage = perf_counter()
-        candidates = await retriever.retrieve_candidates(kb_id=kb_id, query=retrieval_query,
-            filter_expr=report["filter_expr"], top_k=payload.top_k)
-        report["timings_ms"]["retrieval"] = round((perf_counter() - stage) * 1000, 2)
-        report["candidates"] = [serialize_document(doc) for doc in candidates]
-        limit = min(payload.top_k, payload.top_n)
-        stage = perf_counter()
-        phase = "rerank"
-        if payload.rerank:
-            matches, report["rerank_error"] = await retriever.rerank_documents(query=payload.query,
-                documents=candidates, top_n=limit)
-            report["rerank_status"] = "fallback" if report["rerank_error"] else (
-                "applied" if report["models"]["rerank"] else "not_configured")
-        else:
-            matches = candidates[:limit]
-            report["rerank_status"] = "disabled"
-        report["timings_ms"]["rerank"] = round((perf_counter() - stage) * 1000, 2)
-        report["matches"] = [serialize_document(doc) for doc in matches]
-        report["context"] = format_documents(matches)
-        report["citations"] = [{key: doc.metadata.get(key) for key in
-            ("chunk_id", "document_id", "source_uri", "heading_path", "page_start", "page_end")}
-            for doc in matches]
-        reports.save(report)
+        async def observe(stage, details):
+            nonlocal phase
+            if stage in ("pi_tool", "pi_run", "agent", "model_call"):
+                if stage == "pi_run":
+                    report["models"]["pi"] = details.get("model")
+                report.setdefault("execution_events", []).append({"stage": stage, **details})
+                return
+            phase = {"retrieve": "retrieval", "generate_answer": "generation"}.get(stage, stage)
+            if details.get("status") != "completed":
+                return
+            if stage in ("retrieve", "rerank", "generate_answer"):
+                report["timings_ms"][phase] = details.get("elapsed_ms", 0)
+            if "filter_expr" in details:
+                report["filter_expr"] = details["filter_expr"]
+            if stage == "retrieve":
+                report["candidates"] = [serialize_document(d) for d in details["candidates"]]
+            if stage == "rerank":
+                matches = details["reranked"]
+                report.update(matches=[serialize_document(d) for d in matches],
+                              context=format_documents(matches), citations=details["citations"],
+                              rerank_error=details.get("rerank_error"))
+                report["rerank_status"] = "disabled" if not payload.rerank else (
+                    "fallback" if details.get("rerank_error") else (
+                    "applied" if report["models"]["rerank"] else "not_configured"))
+                if payload.mode == "chat" and payload.orchestrator == "single":
+                    report["prompt"] = build_answer_prompt(payload.query, matches)
+                reports.save(report)
+        client = RecordingChatClient(chat_factory(), report) if payload.mode == "chat" else None
+        result = await QAGraph(retriever=retriever_factory(), chat_client=client,
+            agent_max_rounds=settings.qa_agent_max_rounds).run(
+            kb_id=kb_id, query=payload.query, retrieval_query=retrieval_query, filters=filters,
+            top_k=payload.top_k, top_n=payload.top_n, orchestrator=payload.orchestrator,
+            include_agent_trace=True, rerank_enabled=payload.rerank,
+            generation_enabled=payload.mode == "chat", observer=observe)
         if payload.mode == "chat":
-            phase = "generation"
-            stage = perf_counter()
-            if payload.orchestrator == "single":
-                report["prompt"] = build_answer_prompt(payload.query, matches)
-            orchestrator = create_qa_orchestrator(name=payload.orchestrator,
-                chat_client=RecordingChatClient(chat_factory(), report), max_rounds=settings.qa_agent_max_rounds)
-            result = await orchestrator.answer(query=payload.query, documents=matches, citations=report["citations"])
-            report.update(answer=result.answer, review_notes=result.review_notes,
-                          agent_trace=[step.to_dict() for step in result.agent_trace])
-            report["timings_ms"]["generation"] = round((perf_counter() - stage) * 1000, 2)
+            report.update(answer=result.answer, review_notes=result.review_notes, agent_trace=result.agent_trace)
         report["status"] = "succeeded"
     except asyncio.CancelledError:
         report.update(status="failed", failed_stage=phase, error="实验执行被中断，请重新运行。")
         raise
     except Exception as exc:
+        if getattr(exc, "intent", None):
+            report["intent"] = exc.intent
         error = str(exc)
         for secret in (settings.embedding_api_key, settings.chat_api_key, settings.rerank_api_key):
             if secret and secret != "EMPTY":

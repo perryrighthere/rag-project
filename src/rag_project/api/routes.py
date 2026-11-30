@@ -1,4 +1,3 @@
-import asyncio
 import json
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
@@ -27,15 +26,12 @@ from rag_project.api.schemas import (
     RetrievalSearchResponse,
     TaskRecord,
 )
-from rag_project.chunking import MarkdownChunker
 from rag_project.core.config import get_settings
 from rag_project.db import get_store
 from rag_project.knowledge_base import MetadataValidationError
-from rag_project.parsers import MinerUApiParser, ParseOptions, UploadedFile as ParserUploadedFile
 from rag_project.qa import QAOrchestratorError
+from rag_project.qa.base import QAOrchestratorBusyError
 from rag_project.retrieval.intent import IntentRequest, IntentPlan, IntentError
-from rag_project.services.indexing import DocumentIndexer, EmbeddingClientFactory
-from rag_project.vectorstores import MilvusVectorStoreAdapter
 
 
 router = APIRouter()
@@ -178,6 +174,7 @@ async def list_document_chunks(document_id: str) -> DocumentChunksResponse:
 
 @router.patch("/documents/{document_id}/metadata", response_model=DocumentRecord)
 async def update_document_metadata(document_id: str, payload: DocumentMetadataUpdate) -> DocumentRecord:
+    _require_idle(document_id)
     store = _store()
     document = store.get_document(document_id)
     if document is None:
@@ -320,18 +317,12 @@ async def plan_intent(payload: IntentRequest) -> IntentPlan:
 
 
 async def _resolve_intent(payload):
-    if not payload.query.strip():
-        raise HTTPException(status_code=422, detail="问题不能为空")
-    if not payload.auto_intent:
-        if not payload.kb_id:
-            raise HTTPException(status_code=422, detail="手动模式必须选择知识库")
-        return None, payload.kb_id, payload.filters
-    if payload.filters:
-        raise HTTPException(status_code=422, detail="智能模式自动生成过滤条件；手动条件请使用手动模式。")
-    plan = await plan_intent(IntentRequest(query=payload.query))
-    if plan.needs_clarification:
-        raise HTTPException(status_code=422, detail={"message": plan.clarification_question, "intent": plan.model_dump()})
-    return plan, plan.kb_id, plan.filters
+    from rag_project.services.query import resolve_intent, QueryValidationError
+    try:
+        return await resolve_intent(payload, get_intent_agent)
+    except QueryValidationError as exc:
+        detail = {"message": str(exc), "intent": exc.intent} if exc.intent else str(exc)
+        raise HTTPException(status_code=422, detail=detail) from exc
 
 
 @router.post("/retrieval/search", response_model=RetrievalSearchResponse)
@@ -394,6 +385,8 @@ async def chat(payload: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge base not found") from exc
     except MetadataValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except QAOrchestratorBusyError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "3"}) from exc
     except QAOrchestratorError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except ValueError as exc:
@@ -427,106 +420,17 @@ async def chat(payload: ChatRequest) -> ChatResponse:
     )
 
 
-async def _run_parse_task(task_id: str, document_id: str, parser: MinerUApiParser) -> None:
-    document = _store().get_document(document_id)
-    if document is None:
-        await _store().update_task(task_id, status="failed", error=f"Document not found: {document_id}")
-        return
-    settings = get_settings()
-    assert document.file_content is not None
-    await _store().update_task(task_id, status="running")
-
-    async def record_progress(stage: str, details: dict) -> None:
-        current = _store().get_task(task_id)
-        await _store().update_task(task_id, result={**(current.result or {}), "stage": stage, **details})
-        if raw_object_key := details.get("raw_object_key"):
-            await _store().update_document(document_id, raw_object_key=raw_object_key)
-
-    try:
-        parsed = await parser.parse(
-            ParserUploadedFile(
-                filename=document.filename,
-                content=document.file_content,
-                content_type=document.content_type,
-            ),
-            ParseOptions(
-                kb_id=document.kb_id,
-                document_id=document.document_id,
-                backend=settings.mineru_backend,
-                parse_method=settings.mineru_parse_method,
-                lang_list=settings.mineru_lang_list,
-            ),
-            progress_callback=record_progress,
-        )
-        await _store().update_document(
-            document_id,
-            status="parsed",
-            raw_object_key=parsed.raw_object_key,
-            parsed_document=parsed,
-            error=None,
-        )
-        await _store().update_task(task_id, status="succeeded", result=parsed.model_dump(mode="json"))
-    except Exception as exc:
-        await _store().update_document(document_id, status="failed", error=str(exc))
-        await _store().update_task(task_id, status="failed", error=str(exc))
+async def _run_parse_task(task_id, document_id, parser):
+    from rag_project.services.documents import run_parse_task
+    await run_parse_task(task_id, document_id, parser, store=_store())
 
 
-async def _run_index_task(
-    task_id: str,
-    document_id: str,
-    embedding_client_factory: EmbeddingClientFactory,
-    vector_store: MilvusVectorStoreAdapter,
-) -> None:
-    store = _store()
-    indexer = DocumentIndexer(store=store, embedding_client_factory=embedding_client_factory, vector_store=vector_store)
-    document = store.get_document(document_id)
-    if document is None:
-        await store.update_task(task_id, status="failed", error=f"Document not found: {document_id}")
-        return
-    knowledge_base = store.get_knowledge_base(document.kb_id)
-    if knowledge_base is None:
-        await store.update_task(task_id, status="failed", error=f"Knowledge base not found: {document.kb_id}")
-        return
-    assert document.parsed_document is not None
-
-    await store.update_task(task_id, status="running", result={"stage": "chunk_document"})
-    try:
-        source_uri = document.parsed_document.source_uri or _source_uri(document.parsed_document.markdown_object_key)
-        chunker = MarkdownChunker(knowledge_base.chunking_config)
-        chunks = await asyncio.to_thread(
-            chunker.chunk_parsed_document,
-            document.parsed_document,
-            kb_id=document.kb_id,
-            document_id=document.document_id,
-            document_metadata=document.metadata,
-            source_uri=source_uri,
-        )
-        await store.update_document(document_id, status="embedding")
-        await store.update_task(task_id, result={"stage": "embed_chunks"})
-        batch = await indexer.embed(chunks, kb_id=document.kb_id, metadata_schema=knowledge_base.metadata_schema)
-
-        await store.update_task(task_id, result={"stage": "upsert_milvus"})
-        chunks = await indexer.replace(
-            batch, kb_id=document.kb_id, document_id=document_id, metadata_schema=knowledge_base.metadata_schema,
-        )
-        await store.update_document(
-            document_id,
-            status="indexed",
-            chunk_count=len(chunks),
-            embedding_model=batch.embedding_model,
-            embedding_dim=batch.embedding_dim,
-            error=None,
-        )
-        await store.update_task(
-            task_id,
-            status="succeeded",
-            result={"stage": "indexed", "chunk_count": len(chunks), "embedding_model": batch.embedding_model},
-        )
-    except Exception as exc:
-        await store.update_document(document_id, status="failed", error=str(exc))
-        await store.update_task(task_id, status="failed", error=str(exc))
+async def _run_index_task(task_id, document_id, embedding_client_factory, vector_store):
+    from rag_project.services.documents import run_index_task
+    await run_index_task(task_id, document_id, embedding_client_factory, vector_store, store=_store())
 
 
-def _source_uri(object_key: str) -> str:
-    settings = get_settings()
-    return f"minio://{settings.minio_bucket}/{object_key}"
+@router.get("/capabilities")
+async def get_capabilities():
+    from rag_project.qa.registry import capabilities
+    return await capabilities()

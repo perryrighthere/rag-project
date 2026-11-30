@@ -127,9 +127,14 @@ def test_failed_experiments_are_saved_without_external_services(classroom):
 
 def test_workbench_serves_local_assets(classroom):
     client, _, _ = classroom
-    assert "RAG 课堂实验室" in client.get("/workbench/").text
-    assert client.get("/workbench/app.js").status_code == 200
-    assert client.get("/workbench/style.css").status_code == 200
+    import re
+    page = client.get("/workbench/")
+    assert page.status_code == 200 and "RAG" in page.text
+    assets = re.findall(r'(?:src|href)="([^"#]+\.(?:js|css))"', page.text)
+    assert len(assets) >= 2
+    for asset in assets:
+        assert not asset.startswith(('http:', 'https:'))
+        assert client.get('/workbench/' + asset.removeprefix('./')).status_code == 200
 
 
 @pytest.mark.asyncio

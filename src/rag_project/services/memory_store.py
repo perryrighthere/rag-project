@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Collection
 from datetime import datetime, timezone
 
-from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
+from rag_project.domain.records import DocumentRecord, KnowledgeBaseRecord, TaskRecord
 from rag_project.chunking import ChunkRecord
 from rag_project.services.store import ACTIVE_TASK_STATUSES, DocumentMetadata
 

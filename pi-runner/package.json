@@ -1,0 +1,23 @@
+{
+  "name": "rag-pi-runner",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@sinclair/typebox": "0.34.41"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "typescript": "5.8.3",
+    "tsx": "4.20.3"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

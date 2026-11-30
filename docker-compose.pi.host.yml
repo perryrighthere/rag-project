@@ -1,0 +1,5 @@
+# Optional loopback bridge for a Python API running on the host (not in Compose).
+services:
+  pi-runner:
+    ports:
+      - "127.0.0.1:8081:8081"

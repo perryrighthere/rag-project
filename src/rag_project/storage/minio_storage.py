@@ -4,6 +4,8 @@ from io import BytesIO
 from urllib.parse import urlparse
 
 from minio import Minio
+from minio.deleteobjects import DeleteObject
+from urllib3 import PoolManager, Timeout
 
 from rag_project.storage.object_keys import build_http_object_url
 
@@ -42,9 +44,14 @@ class MinioStorage:
             access_key=config.access_key,
             secret_key=config.secret_key,
             secure=secure,
+            http_client=PoolManager(timeout=Timeout(connect=5, read=15), retries=1),
         )
         self._bucket_ready = False
         self._bucket_lock = asyncio.Lock()
+
+    async def aclose(self):
+        # MinIO owns a configured urllib3 pool (timeouts, retries and certificate verification).
+        await asyncio.to_thread(self._client._http.clear)
 
     @staticmethod
     def _client_endpoint(endpoint: str, secure: bool) -> tuple[str, bool]:
@@ -105,6 +112,22 @@ class MinioStorage:
 
     async def delete_object(self, object_key: str) -> None:
         await asyncio.to_thread(self._client.remove_object, self.config.bucket, object_key)
+
+    async def clear_project_artifacts(self) -> None:
+        """Remove raw/parsed objects, including historical versions, in our bucket only."""
+        def clear():
+            if not self._client.bucket_exists(self.config.bucket):
+                return
+            for prefix in ("raw/", "parsed/"):
+                objects = self._client.list_objects(
+                    self.config.bucket, prefix=prefix, recursive=True, include_version=True,
+                )
+                errors = self._client.remove_objects(self.config.bucket, (
+                    DeleteObject(obj.object_name, version_id=obj.version_id) for obj in objects
+                ))
+                if next(iter(errors), None) is not None:
+                    raise RuntimeError("Project object cleanup failed")
+        await asyncio.to_thread(clear)
 
     def object_url(self, object_key: str) -> str:
         return build_http_object_url(

@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
+from time import perf_counter
+from rag_project.services.events import emit, observer as query_observer
 
 from langchain_core.documents import Document
 from langgraph.graph import END, StateGraph
@@ -10,6 +12,8 @@ from rag_project.retrieval import KnowledgeBaseRetriever
 
 
 class QAState(TypedDict, total=False):
+    rerank_enabled: bool
+    generation_enabled: bool
     retrieval_query: str
     query: str
     kb_id: str
@@ -71,21 +75,35 @@ class QAGraph:
         orchestrator: QAOrchestratorName | None = None,
         include_agent_trace: bool = False,
         retrieval_query: str | None = None,
+        rerank_enabled: bool = True,
+        generation_enabled: bool = True,
+        observer=None,
     ) -> QAResult:
+        from rag_project.services.query import validate_query
+        from rag_project.qa.registry import ORCHESTRATORS
+        validate_query(query, top_k, top_n)
+        if (orchestrator or self.default_orchestrator) not in ORCHESTRATORS:
+            raise ValueError("Unsupported QA orchestrator")
         limit = min(top_n or top_k, top_k)
         selected_orchestrator = orchestrator or self.default_orchestrator
-        state = await self._app.ainvoke(
-            {
-                "kb_id": kb_id,
-                "query": query,
-                "retrieval_query": retrieval_query or query,
-                "filters": filters,
-                "top_k": top_k,
-                "top_n": limit,
-                "orchestrator": selected_orchestrator,
-                "include_agent_trace": include_agent_trace,
-            }
-        )
+        token = query_observer.set(observer or query_observer.get())
+        try:
+            state = await self._app.ainvoke(
+                {
+                    "rerank_enabled": rerank_enabled,
+                    "generation_enabled": generation_enabled,
+                    "kb_id": kb_id,
+                    "query": query,
+                    "retrieval_query": retrieval_query or query,
+                    "filters": filters,
+                    "top_k": top_k,
+                    "top_n": limit,
+                    "orchestrator": selected_orchestrator,
+                    "include_agent_trace": include_agent_trace,
+                }
+            )
+        finally:
+            query_observer.reset(token)
         return QAResult(
             query=query,
             answer=state.get("answer") or "",
@@ -100,12 +118,12 @@ class QAGraph:
 
     def _build_graph(self) -> StateGraph:
         graph = StateGraph(QAState)
-        graph.add_node("receive_query", self._receive_query)
-        graph.add_node("build_metadata_filter", self._build_metadata_filter)
-        graph.add_node("retrieve", self._retrieve)
-        graph.add_node("rerank", self._rerank)
-        graph.add_node("generate_answer", self._generate_answer)
-        graph.add_node("return_answer", self._return_answer)
+        graph.add_node("receive_query", self._observed("receive_query", self._receive_query))
+        graph.add_node("build_metadata_filter", self._observed("build_metadata_filter", self._build_metadata_filter))
+        graph.add_node("retrieve", self._observed("retrieve", self._retrieve))
+        graph.add_node("rerank", self._observed("rerank", self._rerank))
+        graph.add_node("generate_answer", self._observed("generate_answer", self._generate_answer))
+        graph.add_node("return_answer", self._observed("return_answer", self._return_answer))
 
         graph.set_entry_point("receive_query")
         graph.add_edge("receive_query", "build_metadata_filter")
@@ -115,6 +133,19 @@ class QAGraph:
         graph.add_edge("generate_answer", "return_answer")
         graph.add_edge("return_answer", END)
         return graph
+
+    def _observed(self, name, function):
+        async def run(state):
+            await emit(name, status="running")
+            start = perf_counter()
+            try:
+                result = await function(state)
+            except Exception:
+                await emit(name, status="failed", elapsed_ms=round((perf_counter() - start) * 1000, 2))
+                raise
+            await emit(name, status="completed", elapsed_ms=round((perf_counter() - start) * 1000, 2), **result)
+            return result
+        return run
 
     async def _receive_query(self, state: QAState) -> dict[str, Any]:
         return {
@@ -140,6 +171,9 @@ class QAGraph:
         return {"candidates": candidates}
 
     async def _rerank(self, state: QAState) -> dict[str, Any]:
+        if not state.get("rerank_enabled", True):
+            documents = list(state.get("candidates") or [])[:int(state["top_n"])]
+            return {"reranked": documents, "rerank_error": None, "citations": [_citation(d) for d in documents]}
         reranked, rerank_error = await self.retriever.rerank_documents(
             query=state["query"],
             documents=list(state.get("candidates") or []),
@@ -152,6 +186,8 @@ class QAGraph:
         }
 
     async def _generate_answer(self, state: QAState) -> dict[str, Any]:
+        if not state.get("generation_enabled", True):
+            return {}
         orchestrator = create_qa_orchestrator(
             name=state.get("orchestrator") or self.default_orchestrator,
             chat_client=self.chat_client,

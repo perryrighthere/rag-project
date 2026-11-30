@@ -122,6 +122,8 @@ class KnowledgeBaseRetriever:
         top_n: int | None = None,
         retrieval_query: str | None = None,
     ) -> RetrievalResult:
+        from rag_project.services.query import validate_query
+        validate_query(query, top_k, top_n)
         limit = min(top_n or top_k, top_k)
         filter_expr = self.build_filter_expr(kb_id=kb_id, filters=filters)
         candidates = await self.retrieve_candidates(query=retrieval_query or query, filter_expr=filter_expr, top_k=top_k, kb_id=kb_id)

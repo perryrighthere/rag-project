@@ -42,8 +42,20 @@ class MilvusVectorStoreAdapter:
     def client(self) -> MilvusClient:
         # Dependency construction should not fail after an API has already created a task.
         if self._client is None:
-            self._client = MilvusClient(uri=self.config.uri)
+            self._client = MilvusClient(uri=self.config.uri, timeout=10)
         return self._client
+
+    async def aclose(self):
+        if self._client is not None:
+            await asyncio.to_thread(self._client.close)
+            self._client = None
+
+    async def clear_project_collection(self) -> None:
+        """Drop only the configured project collection; leave other collections alone."""
+        def clear():
+            if self.client.has_collection(collection_name=self.config.collection, timeout=10):
+                self.client.drop_collection(collection_name=self.config.collection, timeout=10)
+        await asyncio.to_thread(clear)
 
     async def ensure_collection(self, *, embedding_dim: int, metadata_schema: MetadataSchema, embedding_model: str) -> None:
         await asyncio.to_thread(self._ensure_collection, embedding_dim, metadata_schema, embedding_model)

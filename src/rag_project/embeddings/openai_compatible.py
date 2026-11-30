@@ -1,3 +1,4 @@
+import httpx
 import asyncio
 from dataclasses import dataclass
 
@@ -27,12 +28,23 @@ class OpenAICompatibleEmbeddingClient:
         if config.dim <= 0:
             raise ValueError("embedding dim must be positive")
         self.config = config
+        self._http = httpx.Client(timeout=config.timeout)
+        self._async_http = httpx.AsyncClient(timeout=config.timeout)
         self._embeddings = OpenAIEmbeddings(
+            http_client=self._http,
+            http_async_client=self._async_http,
             model=config.model,
             api_key=config.api_key,
             base_url=config.base_url,
             timeout=config.timeout,
+            # Project chunking already bounds inputs. Compatible providers may not accept
+            # OpenAI token-ID arrays (and their models can use different tokenizers).
+            check_embedding_ctx_length=False,
         )
+
+    async def aclose(self):
+        await self._async_http.aclose()
+        self._http.close()
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []

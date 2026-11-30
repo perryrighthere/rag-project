@@ -1,5 +1,7 @@
 # RAG 项目技术架构文档
 
+> 实现更新（2026-11-30）：新增双语 React 工作空间、持久化多轮对话与可选 `langgraph_pi` 模式。REST/MCP 问答与教学实验共用 QA Graph，报告通过请求级 observer 记录真实阶段。业务记录移入 domain，独立文档任务移入 services。Pi 通过私有 Node runner 在临时 Docker 沙箱中执行分析代码。现有四种 orchestrator、接口及检索隔离规则兼容保留。部署、生命周期与验证命令见 [工作空间与 Pi 集成](workspace_modernization.md)。本轮仍使用进程内任务，不提供断点续跑或多 worker 协调。
+
 > 实现更新（2026-11）：检索的文档状态检查使用 SQL ID 投影与 EXISTS；网络调用后仅复核本次命中的文档，仍保持知识库隔离及删除排除。Intent 目录通过一次非删除文档 metadata 投影和一次知识库查询构建，不读取上传文件或解析全文。任务查询在 SQL 中按知识库/状态过滤。独立索引与 Ingestion Graph 共用 `services/indexing.py` 的模型校验、Embedding 及索引替换逻辑；切分在线程中执行，SQL 片段按批量事务写入，图中的核验使用 SQL COUNT。接口响应格式和进程内任务机制保持不变；不提供跨 Milvus/SQL 原子事务或断点续跑。
 
 > 实现更新（2026-09）：新增 `/workbench/` 原生网页、固定校园制度教学集、`/teaching/*` 实验接口及 `experiment_reports` 报告表。固定数据直接导入预解析 Markdown，不调用 MinerU/MinIO。检索以数据库中 `indexed` 文档为准，排除逻辑删除，并校验知识库及 collection 的 Embedding 模型与维度。旧 collection 需换名重建；详见 `docs/classroom_workbench.md`。以下主体仍含早期规划，不代表 checkpoint、迁移、引用校验等已经实现。
@@ -1281,3 +1283,8 @@ MVP 暂不强制包含：
 LangChain 负责模型、文档、切分、检索和 Runnable 组合；LangGraph 负责文档入库和问答这类有状态、多步骤、可恢复的流程；MinerU 解析、元数据 schema、Milvus filter builder、任务状态和文件资产管理必须由项目自身控制。
 
 这样既能利用 LangChain/LangGraph 生态提升开发效率，又能保证复杂文档解析、元数据过滤和知识库管理这些核心能力可控、可测试、可扩展。
+
+
+### Current implementation: repeatable demo and live inspection
+
+The runtime now defaults to a destructive, single-worker demo startup (`DEMO_RESET_ON_STARTUP=true`). `demo/bootstrap.py` resets project-owned SQL records and external artifacts, seeds two knowledge bases with 13 source documents/44 chunks, and indexes through the existing document service. Disable this setting for durable data. `/demo` reports cleanup/indexing readiness; incomplete cleanup blocks mutations. Dataset explorer exposes stored chunks and source provenance. Agent studio displays actual LangGraph handoffs and Pi tool activity via sequenced SSE events with polling fallback. See `docs/workspace_modernization.md` for the current contracts; this does not add checkpoint/resume support.

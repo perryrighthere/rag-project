@@ -107,7 +107,7 @@ def build_mcp_server(
             filters: Optional structured metadata filters validated against the kb schema.
             top_k: Number of candidate chunks to retrieve.
             top_n: Number of chunks to rerank and pass as context.
-            orchestrator: Optional QA orchestrator (single, langgraph_multi, crewai, autogen).
+            orchestrator: Optional QA orchestrator (single, langgraph_multi, langgraph_pi, crewai, autogen).
         """
         graph = qa_graph_factory()
         result = await graph.run(
@@ -151,6 +151,9 @@ def build_mcp_server(
 def _parse_orchestrator(value: str | None) -> Any:
     if value is None:
         return None
+    from rag_project.qa.registry import ORCHESTRATORS
+    if value not in ORCHESTRATORS:
+        raise ValueError("Unsupported QA orchestrator")
     return value
 
 

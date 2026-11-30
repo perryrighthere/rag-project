@@ -1,4 +1,7 @@
-from dataclasses import dataclass
+import httpx
+from time import perf_counter
+from rag_project.services.events import emit
+from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage
@@ -13,6 +16,7 @@ class ChatConfig:
     timeout: float = 60.0
     temperature: float = 0.2
     max_tokens: int = 1200
+    extra_body: dict = field(default_factory=dict)
 
 
 class OpenAICompatibleChatClient:
@@ -22,22 +26,38 @@ class OpenAICompatibleChatClient:
         if not config.model:
             raise ValueError("chat model is required")
         self.config = config
+        self._http = httpx.Client(timeout=config.timeout)
+        self._async_http = httpx.AsyncClient(timeout=config.timeout)
         self._chat = ChatOpenAI(
+            http_client=self._http,
+            http_async_client=self._async_http,
             model=config.model,
             api_key=config.api_key,
             base_url=config.base_url,
             timeout=config.timeout,
             temperature=config.temperature,
             max_tokens=config.max_tokens,
+            extra_body=config.extra_body or None,
         )
+
+    async def aclose(self):
+        await self._async_http.aclose()
+        self._http.close()
 
     async def generate_answer(self, *, query: str, documents: list[Document]) -> str:
         prompt = build_answer_prompt(query, documents)
         return await self.generate_text(prompt)
 
     async def generate_text(self, prompt: str) -> str:
+        start = perf_counter()
         response = await self._chat.ainvoke([HumanMessage(content=prompt)])
-        return _normalize_content(response.content)
+        content = _normalize_content(response.content)
+        if not content:
+            await emit("model_call", status="failed", elapsed_ms=round((perf_counter() - start) * 1000, 2))
+            raise ValueError("The chat model returned no answer text. Increase CHAT_MAX_TOKENS or configure "
+                             "CHAT_EXTRA_BODY to limit provider reasoning; empty output cannot be used as evidence.")
+        await emit("model_call", status="completed", elapsed_ms=round((perf_counter() - start) * 1000, 2))
+        return content
 
 
 def build_answer_prompt(query: str, documents: list[Document]) -> str:

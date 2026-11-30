@@ -90,3 +90,30 @@ async def test_milvus_metadata_update_preserves_existing_vector() -> None:
     assert client.upserted[0]["metadata_json"] == {"doc_type": "guide", "internal_note": "published"}
     assert client.upserted[0]["doc_type"] == "guide"
     assert client.upserted[0]["internal_note"] == "published"
+
+
+@pytest.mark.asyncio
+async def test_compatible_embedding_provider_receives_text_not_token_ids(monkeypatch):
+    import httpx
+    import json
+    from langchain_openai import OpenAIEmbeddings
+    received = []
+    async def handler(request):
+        payload = json.loads(request.content)
+        received.append(payload['input'])
+        assert all(isinstance(text, str) for text in payload['input'])
+        return httpx.Response(200,json={'data':[{'index':i,'embedding':[1.,0.], 'object':'embedding'}
+            for i,_ in enumerate(payload['input'])], 'model':'compatible','object':'list','usage':{'prompt_tokens':1,'total_tokens':1}})
+    transport = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    def construct(**kwargs):
+        kwargs['http_async_client'] = transport
+        return OpenAIEmbeddings(**kwargs)
+    monkeypatch.setattr('rag_project.embeddings.openai_compatible.OpenAIEmbeddings', construct)
+    client = OpenAICompatibleEmbeddingClient(EmbeddingConfig(base_url='http://provider/v1',api_key='fake',model='compatible',dim=2))
+    try:
+        assert len(await client.embed_documents(['住宿标准450元','Monthly downtime'])) == 2
+        await client.embed_query('住宿？')
+        assert received == [['住宿标准450元','Monthly downtime'],['住宿？']]
+    finally:
+        await client.aclose()
+        await transport.aclose()

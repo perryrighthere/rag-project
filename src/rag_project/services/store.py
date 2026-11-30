@@ -2,7 +2,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
+from rag_project.domain.records import DocumentRecord, KnowledgeBaseRecord, TaskRecord
 from rag_project.chunking import ChunkRecord
 
 

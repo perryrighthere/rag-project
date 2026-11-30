@@ -54,6 +54,7 @@ def get_parser() -> MinerUApiParser:
     )
 
 
+@lru_cache
 def get_embedding_client() -> OpenAICompatibleEmbeddingClient:
     settings = get_settings()
     if not settings.embedding_model:
@@ -105,6 +106,7 @@ def get_retriever() -> KnowledgeBaseRetriever:
     )
 
 
+@lru_cache
 def get_chat_client() -> OpenAICompatibleChatClient:
     settings = get_settings()
     if not settings.chat_model:
@@ -117,6 +119,7 @@ def get_chat_client() -> OpenAICompatibleChatClient:
             timeout=settings.chat_timeout,
             temperature=settings.chat_temperature,
             max_tokens=settings.chat_max_tokens,
+            extra_body=settings.chat_extra_body,
         )
     )
 
@@ -143,3 +146,13 @@ def get_ingestion_graph() -> IngestionGraph:
 def get_intent_agent():
     from rag_project.retrieval.intent import IntentAgent
     return IntentAgent(store=get_store(), chat_factory=get_chat_client)
+
+
+async def close_clients():
+    # Inspect caches first: shutdown must not instantiate unconfigured services.
+    for factory in (get_chat_client, get_embedding_client, get_vector_store, get_storage, get_reranker):
+        if factory.cache_info().currsize:
+            client = factory()
+            if hasattr(client, "aclose"):
+                await client.aclose()
+        factory.cache_clear()

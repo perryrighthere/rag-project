@@ -1,3 +1,10 @@
+FROM node:22.23.2-bookworm-slim AS frontend
+WORKDIR /build/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.12-slim AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
@@ -17,6 +24,7 @@ COPY requirements.txt ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY src ./src
+COPY --from=frontend /build/src/rag_project/workbench/dist ./src/rag_project/workbench/dist
 COPY .env.example ./.env.example
 
 USER rag

@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
-from rag_project.api.schemas import DocumentRecord, KnowledgeBaseRecord, TaskRecord
+from rag_project.domain.records import DocumentRecord, KnowledgeBaseRecord, TaskRecord
 from rag_project.chunking import ChunkRecord, ChunkingConfig
 from rag_project.db.models import ChunkModel, DocumentModel, IngestionTaskModel, KnowledgeBaseModel
 from rag_project.knowledge_base import MetadataSchema

@@ -665,3 +665,24 @@ VLM_CONCURRENCY=4
 ```bash
 PYTHONPATH=src pytest
 ```
+
+
+## Knowledge workspace and Pi
+
+The bilingual React workspace adds saved conversations and an optional LangGraph + Pi coding specialist. Build with `npm ci --prefix frontend && npm run build --prefix frontend`, then open `/workbench/`. Docker builds assets automatically. See [workspace architecture, setup and verification](docs/workspace_modernization.md) for the private Pi runner and sandbox deployment.
+
+
+### Repeatable demo workspace
+
+The default startup now **replaces all project data** with a fresh showcase. This includes knowledge bases, uploaded document bytes, chunks, ingestion tasks, conversations, runs, messages, experiment reports, all versions of objects under `raw/` and `parsed/` in `MINIO_BUCKET`, the exact `MILVUS_COLLECTION`, and jobs in the configured private Pi runner. Other SQL tables, object prefixes, buckets, and vector collections are preserved. Set `DEMO_RESET_ON_STARTUP=false` before starting a deployment that should retain data. Run one API worker; each reload also starts a fresh demo.
+
+Startup installs 13 fictional documents, 44 browsable chunks, and 13 guided scenarios across campus policies/expenses and cloud operations. Samples include policy versions, tabular expense and budget audits, SLO calculations, code blocks, cross-document approvals, incident reviews, metadata filters, and deliberately unanswerable questions. Sample text is available without MinerU. Embeddings and Milvus are still required for actual retrieval; no results are simulated.
+
+- **Dataset explorer**: choose a source, search stored chunks, inspect headings/pages/metadata/model signatures, and switch to the source document.
+- **Agent studio**: select a scenario and run a LangGraph team or LangGraph + Pi. Follow retrieval, role handoffs, tool inputs/code, bounded live console output, and cited answers. Completed runs also appear in Conversations.
+- `/demo` exposes reset/cleanup/indexing progress. Failed external cleanup keeps the app read-only; restore the indicated service and restart. `DEMO_AUTO_INDEX=false` skips automatic indexing while retaining chunks for browsing. When indexing fails, inspect the failed task and index documents from Knowledge.
+- Live run events use `/runs/{run_id}/events` (SSE with replay cursors); polling remains a fallback. Runs execute in-process and cannot resume after a restart.
+
+For Pi, rebuild and start the private runner with `docker-compose.pi.yml` and configure its model and token as described in [the workspace guide](docs/workspace_modernization.md). An unconfigured runner is shown as unavailable, with no simulated tool execution.
+
+If the API runs directly in Python on the host, add `-f docker-compose.pi.host.yml` to the Pi Compose command and set `PI_RUNNER_URL=http://127.0.0.1:8081`. This optional overlay publishes only the private runner's authenticated loopback port. The regular Compose deployment keeps the runner unexposed.

@@ -9,6 +9,8 @@ services:
       APP_NAME: ${APP_NAME:-rag-project}
       APP_ENV: ${APP_ENV:-local}
       API_PREFIX: ${API_PREFIX:-}
+      DEMO_RESET_ON_STARTUP: ${DEMO_RESET_ON_STARTUP:-true}
+      DEMO_AUTO_INDEX: ${DEMO_AUTO_INDEX:-true}
 
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://rag:rag@host.docker.internal:5432/rag}
 
@@ -57,6 +59,7 @@ services:
       CHAT_TIMEOUT: ${CHAT_TIMEOUT:-60}
       CHAT_TEMPERATURE: ${CHAT_TEMPERATURE:-0.2}
       CHAT_MAX_TOKENS: ${CHAT_MAX_TOKENS:-1200}
+      CHAT_EXTRA_BODY: ${CHAT_EXTRA_BODY:-{}}
 
       QA_ORCHESTRATOR: ${QA_ORCHESTRATOR:-single}
       QA_AGENT_MAX_ROUNDS: ${QA_AGENT_MAX_ROUNDS:-3}
