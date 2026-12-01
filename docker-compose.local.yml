@@ -18,7 +18,7 @@ services:
       MINIO_SECURE: "false"
       MINIO_PUBLIC_ENDPOINT: http://localhost:9000
       MILVUS_URI: http://milvus:19530
-      MINERU_BASE_URL: http://host.docker.internal:18000
+      MINERU_BASE_URL: ${MINERU_BASE_URL:-}
 
   postgres:
     image: postgres:16
@@ -75,6 +75,7 @@ services:
 
   milvus:
     image: milvusdb/milvus:v2.5.4
+    restart: unless-stopped
     command: ["milvus", "run", "standalone"]
     environment:
       ETCD_ENDPOINTS: etcd:2379

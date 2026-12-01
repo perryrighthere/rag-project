@@ -15,6 +15,7 @@ import { modelConfig, type ModelConfig } from "./config.js";
 import { Sandbox } from "./sandbox.js";
 
 export type Input = {
+  max_model_calls?: number;
   model_config?: ModelConfig;
   id: string;
   query: string;
@@ -31,6 +32,7 @@ export type Job = {
   finished?: number;
   model?: string;
   model_calls?: number;
+  total_tokens?: number | null;
 };
 
 export function parseResult(text: string, input: Input) {
@@ -87,6 +89,7 @@ export async function analyze(input: Input, job: Job, config = modelConfig(input
     const modelId = config.model;
     job.model = modelId;
     job.model_calls = 0;
+    job.total_tokens = 0;
     runtime.registerProvider("rag-pi", {
       baseUrl: config.base_url,
       api: "openai-completions",
@@ -221,6 +224,12 @@ export async function analyze(input: Input, job: Job, config = modelConfig(input
     session.subscribe((event) => {
       if (event.type === "message_end" && event.message.role === "assistant") {
         job.model_calls = (job.model_calls || 0) + 1;
+        const tokens = event.message.usage?.totalTokens;
+        job.total_tokens = tokens > 0 && job.total_tokens != null ? job.total_tokens + tokens : null;
+        if (input.max_model_calls && job.model_calls >= input.max_model_calls &&
+            event.message.content.some(part => part.type === "toolCall")) {
+          void session?.abort();
+        }
       }
     });
     await session.prompt(

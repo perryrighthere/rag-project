@@ -68,6 +68,7 @@ export type Task = {
   error?: string;
 };
 export type Match = {
+  document_id?: string;
   chunk_id: string;
   text: string;
   source_uri?: string;

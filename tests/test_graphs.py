@@ -277,3 +277,19 @@ async def test_ingestion_graph_indexes_document_with_in_memory_store(reject_coll
     assert store.documents["doc"].status == "indexed"
     assert store.tasks["task"].status == "succeeded"
     assert vector_store.upsert_count == store.documents["doc"].chunk_count
+
+
+@pytest.mark.asyncio
+async def test_auto_routing_respects_pi_availability_and_evidence(monkeypatch):
+    from rag_project.qa.policy import choose_engine
+    from rag_project.qa import registry
+    from unittest.mock import AsyncMock
+    from langchain_core.documents import Document
+    docs = [Document(page_content="policy", metadata={"document_id":"a"}),
+            Document(page_content="ledger", metadata={"document_id":"b"})]
+    assert (await choose_engine("Compare the evidence", docs))[0] == "langgraph_multi"
+    assert (await choose_engine("What is the policy?", docs))[0] == "single"
+    for available, engine in ((True,"langgraph_pi"), (False,"langgraph_multi")):
+        monkeypatch.setattr(registry, "capabilities", AsyncMock(return_value={
+            "orchestrators":[{"id":"langgraph_pi","available":available}]}))
+        assert (await choose_engine("Calculate the cost", docs))[0] == engine

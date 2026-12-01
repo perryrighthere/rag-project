@@ -10,3 +10,5 @@ os.environ["PI_RUNNER_TOKEN"] = ""
 import tempfile
 _test_config = tempfile.TemporaryDirectory(prefix="rag-test-settings-")
 os.environ["RAG_SETTINGS_FILE"] = os.path.join(_test_config.name, "settings.json")
+
+os.environ["DURABLE_DOCUMENT_JOBS"] = "false"

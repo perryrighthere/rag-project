@@ -14,6 +14,8 @@ async def mark_interrupted_tasks_failed(store: Store) -> int:
     """
     count = 0
     for task in store.list_tasks(statuses=INTERRUPTED_TASK_STATUSES):
+        if hasattr(store, "is_queued") and store.is_queued(task.task_id):
+            continue
         await store.update_task(task.task_id, status="failed", error=INTERRUPTED_TASK_ERROR)
         count += 1
         if not task.document_id:

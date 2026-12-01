@@ -1,3 +1,4 @@
+from rag_project.teaching.evaluation import ComparisonRequest, compare, questions_for
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
@@ -72,3 +73,23 @@ async def download_report(report_id: str):
     record = await report(report_id)
     return PlainTextResponse(render_markdown(record), media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{record["id"]}.md"'})
+
+
+
+
+@router.get("/comparisons/questions/{kb_id}")
+async def evaluation_questions(kb_id: str):
+    try:
+        questions, _, _ = questions_for(get_store(), kb_id)
+    except ValueError:
+        return []
+    return [{"id": q["id"], "query": q["query"]} for q in questions]
+
+
+@router.post("/comparisons", status_code=201)
+async def compare_runs(payload: ComparisonRequest):
+    try:
+        return await compare(payload, store=get_store(), reports=report_store(), retriever=get_retriever(),
+                             chat_factory=get_chat_client)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None

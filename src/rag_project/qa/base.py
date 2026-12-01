@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from rag_project.chat import ChatConfig, OpenAICompatibleChatClient
 
 
-QAOrchestratorName = Literal["single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"]
+QAOrchestratorName = Literal["auto", "single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"]
 
 
 @dataclass(frozen=True)
@@ -16,8 +16,10 @@ class AgentStep:
     role: str
     content: str
 
-    def to_dict(self) -> dict[str, str]:
-        return {"role": self.role, "content": self.content}
+    chunk_ids: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"role": self.role, "content": self.content, "chunk_ids": list(self.chunk_ids)}
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,15 @@ class QAOrchestratorBusyError(QAOrchestratorError):
 
 class QAOrchestratorExecutionError(QAOrchestratorError):
     """Raised when an orchestrator fails during execution."""
+
+
+def validated_chunk_ids(content, documents):
+    import re
+    ids = tuple(dict.fromkeys(re.findall(r"\bchunk_(?!ids?\b)[A-Za-z0-9_]+", content)))
+    allowed = {document.metadata.get("chunk_id") for document in documents}
+    if set(ids) - allowed:
+        raise QAOrchestratorExecutionError("The answer referenced a chunk outside the supplied evidence")
+    return ids
 
 
 def format_documents(documents: list[Document]) -> str:

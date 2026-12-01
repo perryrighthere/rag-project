@@ -10,7 +10,7 @@ from rag_project.parsers import ParsedDocument
 
 
 DocumentStatus = Literal["uploaded", "parsing", "parsed", "chunking", "embedding", "indexed", "failed", "deleted"]
-TaskStatus = Literal["pending", "running", "succeeded", "failed"]
+TaskStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
 
 
 def new_id(prefix: str) -> str:

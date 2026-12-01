@@ -40,6 +40,13 @@ class OpenAICompatibleChatClient:
             extra_body=config.extra_body or None,
         )
 
+    def pool_closer(self):
+        sync_pool, async_pool = self._http, self._async_http
+        async def close():
+            await async_pool.aclose()
+            sync_pool.close()
+        return close
+
     async def aclose(self):
         await self._async_http.aclose()
         self._http.close()
@@ -50,13 +57,18 @@ class OpenAICompatibleChatClient:
 
     async def generate_text(self, prompt: str) -> str:
         start = perf_counter()
-        response = await self._chat.ainvoke([HumanMessage(content=prompt)])
+        from rag_project.qa.policy import budget, role_model
+        if budget.get():
+            budget.get().consume()
+        model = role_model.get()
+        chat = self._chat.bind(model=model) if model else self._chat
+        response = await chat.ainvoke([HumanMessage(content=prompt)])
         content = _normalize_content(response.content)
         if not content:
             await emit("model_call", status="failed", elapsed_ms=round((perf_counter() - start) * 1000, 2))
             raise ValueError("The chat model returned no answer text. Increase CHAT_MAX_TOKENS or configure "
                              "CHAT_EXTRA_BODY to limit provider reasoning; empty output cannot be used as evidence.")
-        await emit("model_call", status="completed", elapsed_ms=round((perf_counter() - start) * 1000, 2))
+        await emit("model_call", status="completed", model=model or self.config.model, usage=getattr(response, "usage_metadata", None), elapsed_ms=round((perf_counter() - start) * 1000, 2))
         return content
 
 

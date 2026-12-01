@@ -81,13 +81,25 @@ class MarkdownChunker:
 
         header_docs = self._header_splitter.split_text(normalized)
         chunks: list[ChunkRecord] = []
+        last_start = 0
         for header_doc in header_docs:
             heading_path = self._heading_path(header_doc.metadata)
             page_start, page_end = self._page_range(header_doc.page_content)
             split_docs = self._text_splitter.split_documents([header_doc])
             for split_doc in split_docs:
                 heading_path = self._heading_path(split_doc.metadata) or heading_path
-                text = self._with_heading_context(split_doc.page_content, split_doc.metadata)
+                # Reattach the nearest header when a Markdown table crosses a split.
+                body = split_doc.page_content
+                offset = header_doc.page_content.find(body)
+                if offset > 0 and body.lstrip().startswith("|"):
+                    preceding = header_doc.page_content[:offset].splitlines()
+                    for i in range(len(preceding)-1, 0, -1):
+                        if not preceding[i].strip().startswith("|"):
+                            break
+                        if re.fullmatch(r"[| :\-]+", preceding[i].strip()) and "-" in preceding[i]:
+                            body = preceding[i-1] + "\n" + preceding[i] + "\n" + body
+                            break
+                text = self._with_heading_context(body, split_doc.metadata)
                 metadata = {
                     **document_metadata,
                     "kb_id": kb_id,
@@ -95,6 +107,11 @@ class MarkdownChunker:
                     "chunk_type": "text",
                     "heading_path": heading_path,
                 }
+                passage = split_doc.page_content.strip()
+                start = markdown_text.find(passage, last_start)
+                if start >= 0:
+                    metadata.update(source_start=start, source_end=start + len(passage))
+                    last_start = start + 1
                 chunks.append(
                     ChunkRecord(
                         kb_id=kb_id,

@@ -74,6 +74,8 @@ class ChatRequest(BaseModel):
 
 
 class ChatCitation(BaseModel):
+    index_version: str | None = None
+    context_origin: str | None = None
     chunk_id: str | None = None
     document_id: str | None = None
     source_uri: str | None = None

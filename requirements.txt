@@ -16,7 +16,7 @@ psycopg[binary]>=3.2.0,<4.0.0
 minio>=7.2.7,<8.0.0
 
 # Vector database
-pymilvus>=2.4.6,<3.0.0
+pymilvus>=2.5.6,<3.0.0
 
 # LangChain and LangGraph
 langchain-core>=0.3.0,<0.4.0
@@ -37,3 +37,4 @@ openpyxl>=3.1.5,<4.0
 python-pptx>=1.0,<2.0
 beautifulsoup4>=4.12,<5.0
 langchain-text-splitters>=0.3,<0.4
+tiktoken>=0.7,<1

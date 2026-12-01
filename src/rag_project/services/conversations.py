@@ -18,7 +18,7 @@ class ConversationService:
         self.tasks[run_id] = asyncio.current_task()
         async def observe(stage, details):
             # Evidence is persisted once in the answer, not duplicated in every progress event.
-            keep = {'status', 'role', 'elapsed_ms', 'tool', 'input', 'output', 'error', 'model', 'model_calls', 'tool_calls', 'tool_call_id', 'content'}
+            keep = {'status', 'role', 'elapsed_ms', 'tool', 'input', 'output', 'error', 'model', 'usage', 'chunk_ids', 'model_calls', 'tool_calls', 'tool_call_id', 'content'}
             self.store.event(run_id, {'stage': stage, **{k: v for k,v in details.items() if k in keep}})
         token = observer.set(observe)
         try:

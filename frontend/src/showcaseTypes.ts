@@ -13,6 +13,7 @@ export type Demo = {
   phase: string;
   indexed?: number;
   total?: number;
+  cleanup_attempts?: Record<string, number>;
   cleanup?: Record<string, string>;
   errors?: string[];
   collections: {

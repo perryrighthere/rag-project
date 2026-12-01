@@ -111,7 +111,7 @@ class QAGraph:
             citations=list(state.get("citations") or []),
             reranked_documents=list(state.get("reranked") or []),
             rerank_error=state.get("rerank_error"),
-            orchestrator=selected_orchestrator,
+            orchestrator=state.get("orchestrator", selected_orchestrator),
             agent_trace=list(state.get("agent_trace") or []),
             review_notes=state.get("review_notes"),
         )
@@ -173,32 +173,52 @@ class QAGraph:
     async def _rerank(self, state: QAState) -> dict[str, Any]:
         if not state.get("rerank_enabled", True):
             documents = list(state.get("candidates") or [])[:int(state["top_n"])]
+            if hasattr(self.retriever, "assemble_context"):
+                documents = self.retriever.assemble_context(documents)
             return {"reranked": documents, "rerank_error": None, "citations": [_citation(d) for d in documents]}
         reranked, rerank_error = await self.retriever.rerank_documents(
             query=state["query"],
             documents=list(state.get("candidates") or []),
             top_n=int(state["top_n"]),
         )
+        if hasattr(self.retriever, "assemble_context"):
+            reranked = self.retriever.assemble_context(reranked)
         return {
             "reranked": reranked,
             "rerank_error": rerank_error,
             "citations": [_citation(document) for document in reranked],
         }
 
+    async def generate_from_evidence(self, query, evidence, citations, engine):
+        return await self._generate_answer({"query":query, "reranked":evidence, "citations":citations,
+                                            "orchestrator":engine, "include_agent_trace":True})
+
     async def _generate_answer(self, state: QAState) -> dict[str, Any]:
         if not state.get("generation_enabled", True):
             return {}
-        orchestrator = create_qa_orchestrator(
-            name=state.get("orchestrator") or self.default_orchestrator,
-            chat_client=self.chat_client,
-            max_rounds=self.agent_max_rounds,
-        )
-        result = await orchestrator.answer(
-            query=state["query"],
-            documents=list(state.get("reranked") or []),
-            citations=list(state.get("citations") or []),
-        )
+        import asyncio
+        from rag_project.core.config import get_settings
+        from rag_project.qa.policy import CallBudget, budget, choose_engine
+        settings = get_settings()
+        engine = state.get("orchestrator") or self.default_orchestrator
+        if engine == "auto":
+            engine, reason = await choose_engine(state["query"], state.get("reranked", []))
+            await emit("routing", role=engine, content=reason, status="completed")
+        orchestrator = create_qa_orchestrator(name=engine, chat_client=self.chat_client, max_rounds=self.agent_max_rounds)
+        token = budget.set(CallBudget(settings.qa_call_budget))
+        try:
+            async with asyncio.timeout(settings.qa_deadline):
+                result = await orchestrator.answer(query=state["query"], documents=list(state.get("reranked") or []),
+                    citations=list(state.get("citations") or []))
+        except TimeoutError:
+            from rag_project.qa.base import QAOrchestratorExecutionError
+            raise QAOrchestratorExecutionError("QA deadline exceeded") from None
+        finally:
+            budget.reset(token)
+        from rag_project.qa.base import validated_chunk_ids
+        validated_chunk_ids(result.answer, state.get("reranked") or [])
         return {
+            "orchestrator": engine,
             "answer": result.answer,
             "review_notes": result.review_notes,
             "agent_trace": [step.to_dict() for step in result.agent_trace] if state.get("include_agent_trace") else [],
@@ -214,6 +234,8 @@ def _citation(document: Document) -> dict[str, Any]:
         "chunk_id": metadata.get("chunk_id"),
         "document_id": metadata.get("document_id"),
         "source_uri": metadata.get("source_uri"),
+        "index_version": metadata.get("index_version"),
+        "context_origin": metadata.get("context_origin"),
         "heading_path": metadata.get("heading_path") or "",
         "page_start": metadata.get("page_start"),
         "page_end": metadata.get("page_end"),

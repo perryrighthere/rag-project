@@ -53,13 +53,29 @@ async def seed_demo(store):
     return collections, document_ids
 
 
+def cleanup_error(name, exc):
+    """Classify service errors without returning SDK messages or credential-bearing URLs."""
+    message = str(exc).lower()
+    if name == "vectors":
+        if "invalidatecollectionmetacache" in message or "empty grpc client" in message:
+            return "Milvus still references an unavailable internal proxy. Wait for service discovery to settle and retry cleanup. If this persists, restart Milvus."
+        if "permission" in message or "unauth" in message:
+            return "Milvus rejected access. Check the configured service permissions before retrying cleanup."
+        return "Milvus cleanup failed. Check that Milvus, etcd and MinIO are healthy and MILVUS_URI is reachable from the API, then retry cleanup."
+    if name == "objects":
+        return "Object cleanup failed. Check MinIO connectivity, bucket permissions and storage settings, then retry cleanup."
+    return "Pi cleanup failed. Check the runner connection and token, then retry cleanup."
+
+
 class DemoBootstrap:
-    def __init__(self, *, settings, store, sessions, storage, vectors, embedding_factory):
+    def __init__(self, *, settings, store, sessions, storage, vectors, embedding_factory, retry_delays=(2, 4, 8, 16)):
         self.settings, self.store, self.sessions = settings, store, sessions
         self.storage, self.vectors, self.embedding_factory = storage, vectors, embedding_factory
         self.state = {"enabled": True, "session_id": uuid4().hex, "phase": "resetting",
                       "collections": [], "cleanup": {}, "indexed": 0, "total": 0, "errors": []}
         self.document_ids = []
+        self.retry_delays = retry_delays
+        self.state["cleanup_attempts"] = {}
 
     @property
     def blocks_writes(self):
@@ -81,14 +97,26 @@ class DemoBootstrap:
             response.raise_for_status()
 
     async def finish(self):
+        # A manual retry resumes failed external cleanup only. It never re-seeds SQL
+        # or clears a service that has already completed successfully.
+        self.state.update(phase="cleanup", errors=[])
         async def clean(name, action):
-            try:
-                await action()
-                self.state["cleanup"][name] = "completed"
-            except Exception:
-                # SDK errors can carry credentials/URLs; expose only the service name.
-                self.state["cleanup"][name] = "failed"
-                self.state["errors"].append(f"{name}: cleanup failed; restore the service and restart the app.")
+            if self.state["cleanup"].get(name) == "completed":
+                return
+            for attempt in range(len(self.retry_delays) + 1):
+                self.state["cleanup_attempts"][name] = attempt + 1
+                self.state["cleanup"][name] = "running"
+                try:
+                    await action()
+                    self.state["cleanup"][name] = "completed"
+                    return
+                except Exception as exc:
+                    if attempt < len(self.retry_delays):
+                        self.state["cleanup"][name] = "retrying"
+                        await asyncio.sleep(self.retry_delays[attempt])
+                    else:
+                        self.state["cleanup"][name] = "failed"
+                        self.state["errors"].append(f"{name}: {cleanup_error(name, exc)}")
         await asyncio.gather(clean("objects", self.storage.clear_project_artifacts),
                              clean("vectors", self.vectors.clear_project_collection),
                              clean("pi", self._clear_pi))

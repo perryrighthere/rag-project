@@ -10,7 +10,7 @@ npm run build --prefix frontend
 PYTHONPATH=src uvicorn rag_project.main:app --reload
 ```
 
-Open `/workbench/`, or `${API_PREFIX}/workbench/` when an API prefix is configured. Assets are local, with hash routing and relative paths. The Dockerfile builds them automatically. A source checkout without the build retains the legacy teaching workbench until assets are built. For frontend development, `npm run dev --prefix frontend` proxies `/api` to the API on port 8000.
+Open `/workbench/`, or `${API_PREFIX}/workbench/` when an API prefix is configured. Assets are local, with hash routing and relative paths. The Dockerfile builds them automatically. A source checkout without built assets displays build instructions. For frontend development, `npm run dev --prefix frontend` proxies `/api` to the API on port 8000.
 
 The React workspace includes knowledge-base/schema/chunking settings, document upload and processing, saved conversations, evidence inspection, teaching datasets, experiments and exported reports. Chinese and English interface translations are selected from browser language and persisted locally. Source documents and generated answers retain their original language; existing Chinese answer prompts are unchanged.
 
@@ -27,7 +27,7 @@ Metadata filters remain structured, schema-validated and knowledge-base isolated
 
 ## Saved conversations
 
-Additive tables `conversations`, `conversation_messages` and `qa_runs` are created through the existing `create_all` setup. Existing tables do not change.
+Additive tables `conversations`, `conversation_messages` and `qa_runs` are created through the existing `create_all` setup. The schema upgrade also backfills active vector revisions for existing indexed documents.
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -43,7 +43,7 @@ Submission uses a transaction and conditional active-run update. Repeating the s
 
 Each conversation binds to one KB. Auto-intent resolves the first turn and fixes that binding. The latest six successful exchanges, capped at 12,000 characters, may resolve references in a follow-up question. The resolved question retrieves new evidence; prior answers never become retrieved evidence. Failed/cancelled turns are excluded from history. Conversations retain snapshots after a KB is deleted; new queries still require an existing KB.
 
-Runs use in-process background tasks. Shutdown cancels active work. By default startup replaces the entire workspace with demo data; with `DEMO_RESET_ON_STARTUP=false`, startup marks unfinished persisted runs failed. There is no checkpoint/resume or multi-worker job coordination. Run one API worker, as in the existing local deployment. This remains a trusted local workspace without user authentication.
+Conversation runs use in-process background tasks. Shutdown cancels active work. By default startup replaces the entire workspace with demo data; with `DEMO_RESET_ON_STARTUP=false`, startup marks unfinished persisted runs failed. Document jobs use a separate SQL lease and retry path. Run one API worker, as in the existing local deployment. This remains a trusted local workspace without user authentication.
 
 ## Pi coding specialist
 
@@ -86,24 +86,11 @@ PI_DOCKER_TESTS=1 npm test --prefix pi-runner
 
 These exercise actual sandbox execution, network/environment isolation, cleanup, and a real Pi SDK session against a local fake model. Real model-provider credentials, MinerU, MinIO and Milvus are not required for unit tests. A live provider smoke test remains deployment-specific.
 
-### Storage benchmark comparison
-
-A same-machine run of `scripts/benchmark_store.py` against the pre-change commit and this implementation used the same disposable SQLite fixture (seven-sample median):
-
-| Operation | Before | After |
-| --- | ---: | ---: |
-| Retrieval filter | 0.22 ms | 0.23 ms |
-| Intent catalog | 1.09 ms | 1.11 ms |
-| Replace 1,000 chunks | 8.68 ms | 8.78 ms |
-
-These results show essentially unchanged database-path performance within small-run noise. This iteration's performance changes are connection reuse and avoiding duplicate workflow implementations; no model-latency speedup is claimed.
-
-
 ## Repeatable showcase lifecycle
 
 `demo/bootstrap.py` seeds the versioned `demo/catalog.json` after `db/reset.py` deletes application-owned SQL tables in foreign-key order. Catalog questions are UI suggestions; only source document Markdown is chunked and indexed. The original teaching fixture remains unchanged for repeatable experiments.
 
-The app exposes seeded sources before network-dependent work finishes. External cleanup runs once per startup against `raw/` and `parsed/` (all object versions), the exact configured Milvus collection, and authenticated `DELETE /jobs` on the configured Pi runner. A write guard covers REST and MCP until cleanup and initial indexing finish. Failed cleanup remains read-only until restart; it never reports a successful reset. Cleanup is idempotent, so interrupted cleanup can be repeated at the next startup. This is a local, single-worker demo lifecycle, not distributed coordination.
+The app exposes seeded sources before network-dependent work finishes. External cleanup runs at startup with bounded retries against `raw/` and `parsed/` (all object versions), the exact configured Milvus collection, and authenticated `DELETE /jobs` on the configured Pi runner. A write guard covers REST and MCP until cleanup and initial indexing finish; Settings and cleanup recovery remain accessible. Failed cleanup remains read-only until services recover and **Retry cleanup** succeeds; it never reports a successful reset. Cleanup is idempotent, so interrupted cleanup can be repeated at the next startup. This is a local, single-worker demo lifecycle, not distributed coordination.
 
 After cleanup, the existing document indexer performs real embedding and vector writes sequentially, preserving embedding signatures. Indexing stops on the first failed provider request instead of repeating that failure for every sample; stored chunks remain browsable. `/demo` reports the failed phase and progress. Disable `DEMO_RESET_ON_STARTUP` for retained data; disable `DEMO_AUTO_INDEX` to seed for browsing without model calls.
 
@@ -116,3 +103,10 @@ LangGraph role events include requested handoff outputs and durations, plus fail
 Dataset explorer and Agent studio are lazy-loaded routes. Startup replaces stale knowledge-base selections, and both desktop/mobile layouts expose sources and actual execution records. No historical answers or agent animations are seeded.
 
 Provider integration checks also reject empty model handoffs instead of treating them as successful analyses. `CHAT_EXTRA_BODY` forwards optional provider-specific JSON (for example, `{"reasoning":{"enabled":false}}` for a compatible OpenRouter hybrid model). Small completion budgets may be consumed by reasoning before any answer text is produced; use a larger `CHAT_MAX_TOKENS` or a supported reasoning setting. See [OpenRouter's reasoning-token contract](https://github.com/OpenRouterTeam/docs/blob/main/guides/best-practices/reasoning-tokens.mdx). Embedding requests send strings, never OpenAI-specific token-ID arrays, because project chunking already bounds text inputs.
+
+
+## Experiment protocol
+
+The original teaching dataset remains versioned separately from the startup showcase. Imported copies record the fixture ID, version and SHA-256. Reference answers and expected fixture IDs are for evaluation only and never enter retrieval context or generation prompts. Compare chunk size/overlap, metadata filters, reranking and agent modes using the same question and source version. Reports retain request/intent snapshots, retrieved evidence, timings and answers; Markdown and JSON exports preserve that record.
+
+The dataset includes single-source questions, version conflicts, department filters, calculations, cross-document evidence and unanswerable questions. A failed or ambiguous intent request is recorded without falling back to unfiltered retrieval. Reports use actual wall time, including provider/network waits, rather than claiming pure model inference time. Default startup reset removes history; disable demo reset to retain experiments.

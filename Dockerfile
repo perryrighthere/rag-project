@@ -20,8 +20,8 @@ RUN addgroup --system rag \
     && mkdir -p /app/data \
     && chown rag:rag /app /app/data
 
-COPY requirements.txt ./
-RUN pip install --upgrade pip && pip install -r requirements.txt
+COPY requirements.lock ./
+RUN pip install -r requirements.lock
 
 COPY src ./src
 COPY --from=frontend /build/src/rag_project/workbench/dist ./src/rag_project/workbench/dist

@@ -1,6 +1,13 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 export const en = {
+  retryCleanup: "Retry cleanup",
+  moreActions: "More document actions",
+  forceParse: "Extract again",
+  previewOriginal: "Preview original",
+  downloadOriginal: "Download original",
+  purge: "Permanently delete",
+  confirmPurge: "Permanently remove the original, extracted files, and index for this document?",
   settings: "Settings",
   extractionInfo: "Document extraction",
   skipped: "Not run",
@@ -80,7 +87,7 @@ export const en = {
   demo_resetting: "Rebuilding sample data…",
   demo_cleanup: "Clearing stored artifacts…",
   demo_cleanup_failed:
-    "Cleanup incomplete · read-only until services recover and the app restarts",
+    "Cleanup is incomplete. Restore the service listed below, then choose Retry cleanup.",
   demo_indexing: "Indexing sample documents",
   demo_ready: "Sample data ready for exploration",
   demo_browse_only:
@@ -208,6 +215,13 @@ export const en = {
   emptyQuestion: "Enter a question to begin.",
 };
 const zh: Record<keyof typeof en, string> = {
+  retryCleanup: "重试清理",
+  moreActions: "更多文档操作",
+  forceParse: "重新提取",
+  previewOriginal: "预览原文件",
+  downloadOriginal: "下载原文件",
+  purge: "永久删除",
+  confirmPurge: "永久删除此文档的原文件、解析文件及索引？",
   settings: "设置",
   extractionInfo: "文档提取",
   skipped: "未执行",
@@ -276,7 +290,7 @@ const zh: Record<keyof typeof en, string> = {
   resetEveryStartup: "每次启动应用时重建",
   demo_resetting: "正在重建样例…",
   demo_cleanup: "正在清理存储文件与向量…",
-  demo_cleanup_failed: "清理未完成 · 恢复服务并重启应用前仅可浏览",
+  demo_cleanup_failed: "清理未完成 · 查看执行详情，恢复服务后点击重试清理",
   demo_indexing: "正在索引样例文档",
   demo_ready: "样例已就绪，可以开始探索",
   demo_browse_only: "资料可浏览 · 配置嵌入模型并建立索引后可检索",

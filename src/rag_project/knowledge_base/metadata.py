@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 MetadataFieldType = Literal["string", "int", "float", "bool", "date", "datetime", "string_array"]
 
-RESERVED_FIELDS = {"id", "kb_id", "document_id", "chunk_id", "chunk_index", "text", "embedding",
+RESERVED_FIELDS = {"lexical_vector", "source_start", "source_end", "id", "kb_id", "document_id", "chunk_id", "chunk_index", "text", "embedding",
                    "source_uri", "heading_path", "page_start", "page_end", "created_at", "metadata_json",
                    "chunk_type", "parser", "parser_task_id", "embedding_model", "embedding_dim"}
 

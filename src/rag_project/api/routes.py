@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
+from fastapi import Query, APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
 
 from rag_project.api.dependencies import (
     get_embedding_client,
@@ -58,9 +58,12 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-async def _create_document_task(task_type: str, document_id: str) -> TaskRecord:
+async def _create_document_task(task_type: str, document_id: str, *, force_parse=False) -> TaskRecord:
     try:
-        return await _store().add_task(TaskRecord(task_type=task_type, document_id=document_id))
+        record = TaskRecord(task_type=task_type, document_id=document_id)
+        if get_settings().durable_document_jobs:
+            return await _store().add_task(record, queued=True, force_parse=force_parse)
+        return await _store().add_task(record)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -205,8 +208,13 @@ async def update_document_metadata(document_id: str, payload: DocumentMetadataUp
     ]
     if updated_chunks:
         try:
+            vector_chunks = updated_chunks
+            if hasattr(store, "active_targets"):
+                targets = store.active_targets(document.kb_id, document_ids=[document_id])
+                target = next(iter(targets), document_id)
+                vector_chunks = [c.model_copy(update={"document_id": target}) for c in updated_chunks]
             await get_vector_store().update_chunk_metadata(
-                updated_chunks,
+                vector_chunks,
                 metadata_schema=knowledge_base.metadata_schema,
             )
         except Exception as exc:
@@ -242,6 +250,8 @@ async def parse_document(document_id: str, background_tasks: BackgroundTasks) ->
     if document.file_content is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document file content is unavailable")
 
+    if get_settings().durable_document_jobs:
+        return await _create_document_task("parse", document_id, force_parse=True)
     parser = _configured_service(get_parser)
     task = await _create_document_task("parse", document_id)
     await _store().update_document(document_id, status="parsing", error=None)
@@ -260,6 +270,8 @@ async def index_document(document_id: str, background_tasks: BackgroundTasks) ->
     if document.parsed_document is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document must be parsed before indexing")
 
+    if get_settings().durable_document_jobs:
+        return await _create_document_task("index", document_id)
     vector_store = _configured_service(get_vector_store)
     task = await _create_document_task("index", document_id)
     await _store().update_document(document_id, status="chunking", error=None)
@@ -284,7 +296,7 @@ async def reindex_document(document_id: str, background_tasks: BackgroundTasks) 
 
 
 @router.post("/documents/{document_id}/ingest", response_model=TaskRecord, status_code=status.HTTP_202_ACCEPTED)
-async def ingest_document(document_id: str, background_tasks: BackgroundTasks) -> TaskRecord:
+async def ingest_document(document_id: str, background_tasks: BackgroundTasks, force_parse: bool = False) -> TaskRecord:
     _require_idle(document_id)
     document = _store().get_document(document_id)
     if document is None:
@@ -294,9 +306,11 @@ async def ingest_document(document_id: str, background_tasks: BackgroundTasks) -
     if document.file_content is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document file content is unavailable")
 
+    if get_settings().durable_document_jobs:
+        return await _create_document_task("ingest", document_id, force_parse=force_parse)
     graph = _configured_service(get_ingestion_graph)
     task = await _create_document_task("ingest", document_id)
-    background_tasks.add_task(graph.run, task_id=task.task_id, document_id=document_id)
+    background_tasks.add_task(graph.run, task_id=task.task_id, document_id=document_id, **({"force_parse": True} if force_parse else {}))
     return task
 
 
@@ -434,3 +448,66 @@ async def _run_index_task(task_id, document_id, embedding_client_factory, vector
 async def get_capabilities():
     from rag_project.qa.registry import capabilities
     return await capabilities()
+
+@router.post("/tasks/{task_id}/cancel", status_code=202)
+async def cancel_document_job(task_id: str):
+    try:
+        _store().cancel_job(task_id)
+        return {"task_id": task_id, "cancel_requested": True}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post("/documents/{document_id}/purge", status_code=202)
+async def purge_document(document_id: str):
+    if not get_settings().durable_document_jobs:
+        raise HTTPException(409, "Permanent deletion requires the document worker")
+    _require_idle(document_id)
+    if not _store().get_document(document_id):
+        raise HTTPException(404, "Document not found")
+    return await _create_document_task("purge", document_id)
+
+
+@router.get("/documents/{document_id}/location")
+async def source_location(document_id: str):
+    kb_id = _store().document_location(document_id)
+    if kb_id is None:
+        raise HTTPException(404, "The cited document is unavailable")
+    return {"kb_id": kb_id}
+
+
+@router.get("/documents/{document_id}/original")
+async def download_original(document_id: str, preview: bool = False):
+    from urllib.parse import quote
+    from fastapi.responses import Response
+    doc = _store().get_document(document_id)
+    if doc is None or doc.status == "deleted" or doc.file_content is None:
+        raise HTTPException(404, "Original file unavailable")
+    if preview:
+        if doc.filename.lower().endswith(".pdf") and doc.file_content.startswith(b"%PDF-"):
+            media_type = "application/pdf"
+        elif doc.filename.lower().endswith((".md", ".markdown", ".txt", ".csv", ".tsv", ".json")):
+            media_type = "text/plain"
+        else:
+            raise HTTPException(415, "Download this file to view the original")
+        return Response(doc.file_content, media_type=media_type, headers={
+            "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store"})
+    return Response(doc.file_content, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(doc.filename, safe=""),
+        "X-Content-Type-Options": "nosniff"})
+
+@router.get("/documents/{document_id}/chunks/page")
+async def chunk_page(document_id: str, offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100),
+                     q: str = Query("", max_length=500), anchor: str | None = None):
+    try:
+        return _store().chunk_page(document_id, offset, limit, q, anchor)
+    except KeyError:
+        raise HTTPException(404, "Requested document or chunk version is unavailable") from None
+
+
+@router.get("/knowledge-bases/{kb_id}/documents/page")
+async def document_page(kb_id: str, offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100),
+                        q: str = Query("", max_length=500), anchor: str | None = None):
+    await get_knowledge_base(kb_id)
+    return _store().document_page(kb_id, q, offset, limit, anchor)

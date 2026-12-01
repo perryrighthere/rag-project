@@ -22,7 +22,8 @@ async def run_parse_task(task_id: str, document_id: str, parser: DocumentParser,
             await store.update_document(document_id, raw_object_key=raw_object_key)
 
     try:
-        parsed = await parser.parse(
+        parse = getattr(parser, "parse_fresh", parser.parse)
+        parsed = await parse(
             ParserUploadedFile(
                 filename=document.filename,
                 content=document.file_content,

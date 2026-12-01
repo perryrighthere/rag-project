@@ -45,6 +45,8 @@ class DocumentModel(Base):
     kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True, nullable=False)
     filename: Mapped[str] = mapped_column(String(1024), nullable=False)
     content_type: Mapped[str | None] = mapped_column(String(255))
+    parse_signature: Mapped[str | None] = mapped_column(String(64), index=True)
+    active_revision: Mapped[str | None] = mapped_column(String(80))
     file_size: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(40), index=True, nullable=False, default="uploaded")
     raw_object_key: Mapped[str | None] = mapped_column(Text)
@@ -138,3 +140,26 @@ class MessageModel(Base):
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EmbeddingCacheModel(Base):
+    __tablename__ = "embedding_cache"
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id", ondelete="CASCADE"), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    vector: Mapped[list] = mapped_column(JSON)
+
+
+class IndexRevisionModel(Base):
+    __tablename__ = "index_revisions"
+    revision: Mapped[str] = mapped_column(String(80), primary_key=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+
+
+class JobLeaseModel(Base):
+    __tablename__ = "document_jobs"
+    task_id: Mapped[str] = mapped_column(ForeignKey("ingestion_tasks.id", ondelete="CASCADE"), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    owner: Mapped[str | None] = mapped_column(String(64))
+    expires: Mapped[int] = mapped_column(Integer, default=0)
+    cancel_requested: Mapped[bool] = mapped_column(default=False)
+    force_parse: Mapped[bool] = mapped_column(default=False)

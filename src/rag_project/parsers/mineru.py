@@ -67,7 +67,8 @@ class MinerUApiParser(DocumentParser):
             await progress_callback("raw_saved", {"raw_object_key": raw_key})
 
         async with httpx.AsyncClient(base_url=self.base_url, timeout=self.request_timeout) as client:
-            await self._check_health(client)
+            async with asyncio.timeout(min(self.request_timeout, 5)):
+                await self._check_health(client)
             parser_task_id = await self._submit_task(client, file, options)
             if progress_callback is not None:
                 await progress_callback(

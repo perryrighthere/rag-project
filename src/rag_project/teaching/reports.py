@@ -36,6 +36,14 @@ def render_markdown(report: dict) -> str:
     # Use a fence longer than any embedded backtick sequence, including model output.
     raw = json.dumps(report, ensure_ascii=False, indent=2)
     fence = "`" * max(3, max((len(part) for part in re.findall(r"`+", raw)), default=0) + 1)
+    if "cases" in report:
+        lines = ["# RAG evaluation", "", report["id"], "", f"Corpus {report['corpus']}", ""]
+        for case in report["cases"]:
+            lines.extend([f"## {case['id']}", "", case["query"], ""])
+            for variant in case["variants"]:
+                lines.extend([f"### {variant.get('engine') or variant['mode']}", "",
+                              fence, variant.get("answer") or variant.get("error") or "Retrieval only", fence, ""])
+        return "\n".join([*lines, "## Recorded evidence and measurements", "", fence + "json", raw, fence])
     lines = ["# RAG 课堂实验报告", "", f"- 实验编号：{report['id']}",
              f"- 时间：{report['created_at']}", f"- 状态：{report['status']}",
              f"- 总耗时：{report.get('elapsed_ms', 0)} ms", "",

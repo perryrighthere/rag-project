@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -26,7 +26,20 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def create_db_and_tables() -> None:
-    Base.metadata.create_all(bind=get_engine())
+    with get_engine().begin() as connection:
+        # Upgrade existing 1.0 databases before ORM reads touch the new column.
+        schema = inspect(connection)
+        if schema.has_table("documents"):
+            columns = {col["name"] for col in schema.get_columns("documents")}
+            if "active_revision" not in columns:
+                connection.execute(text("ALTER TABLE documents ADD COLUMN active_revision VARCHAR(80)"))
+                connection.execute(text("UPDATE documents SET active_revision=id WHERE status='indexed'"))
+            if "parse_signature" not in columns:
+                connection.execute(text("ALTER TABLE documents ADD COLUMN parse_signature VARCHAR(64)"))
+                connection.execute(text("CREATE INDEX IF NOT EXISTS ix_documents_parse_signature ON documents (parse_signature)"))
+        Base.metadata.create_all(bind=connection)
+        connection.execute(text("CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO schema_versions (version) VALUES (1), (2) ON CONFLICT DO NOTHING"))
 
 
 @lru_cache

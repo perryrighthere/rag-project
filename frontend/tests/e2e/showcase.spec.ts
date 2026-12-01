@@ -181,7 +181,21 @@ async function fixture(page: import("@playwright/test").Page) {
           { id: "langgraph_pi", label: "LangGraph + Pi", available: true },
         ],
       };
-    else if (path.endsWith("/documents")) body = [doc];
+    else if (path.endsWith("/documents/page"))
+      body = {
+        documents: [doc],
+        total: 1,
+        offset: 0,
+        chunk_count: chunks.length,
+        indexed: 1,
+      };
+    else if (path.endsWith("/chunks/page")) {
+      const q = new URL(route.request().url()).searchParams.get("q") || "";
+      const filtered = chunks.filter((c) =>
+        (c.text + c.heading_path).toLowerCase().includes(q.toLowerCase()),
+      );
+      body = { chunks: filtered, total: filtered.length, offset: 0 };
+    } else if (path.endsWith("/documents")) body = [doc];
     else if (path === "/documents/demo-doc") body = doc;
     else if (path.endsWith("/chunks")) body = { chunks };
     else if (path === "/conversations" && route.request().method() === "POST")
@@ -282,4 +296,33 @@ test("streams actual role handoffs and Pi tool output into the studio", async ({
     { timeout: 15000 },
   );
   await expect(page.locator(".studio-answer")).toHaveCount(0);
+});
+
+test("opens an exact citation on the last page of a 10,000-chunk document", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/documents/demo-doc/chunks/page?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset =
+      params.get("anchor") === "chunk_9999"
+        ? 9960
+        : Number(params.get("offset"));
+    const chunks = Array.from({ length: 40 }, (_, i) => ({
+      chunk_id: `chunk_${offset + i}`,
+      chunk_index: offset + i,
+      text: `Passage ${offset + i}`,
+      heading_path: "Ledger",
+      metadata: {},
+    }));
+    return route.fulfill({ json: { total: 10000, offset, chunks } });
+  });
+  await page.goto("/#/dataset?document=demo-doc&chunk=chunk_9999");
+  await expect(page.locator(".chunk-detail")).toContainText("Passage 9999");
+  await expect(page.locator(".chunk-choice")).toHaveCount(40);
+  await page
+    .locator(".chunk-search")
+    .getByRole("button", { name: "←" })
+    .click();
+  await expect(page.locator(".chunk-detail")).toContainText("Passage 9920");
 });

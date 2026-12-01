@@ -42,6 +42,13 @@ class OpenAICompatibleEmbeddingClient:
             check_embedding_ctx_length=False,
         )
 
+    def pool_closer(self):
+        sync_pool, async_pool = self._http, self._async_http
+        async def close():
+            await async_pool.aclose()
+            sync_pool.close()
+        return close
+
     async def aclose(self):
         await self._async_http.aclose()
         self._http.close()

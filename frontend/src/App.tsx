@@ -5,6 +5,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -20,7 +21,7 @@ import {
   ScanSearch,
   Settings2,
 } from "lucide-react";
-import { api, type KB, type Capability } from "./api";
+import { api, post, type KB, type Capability } from "./api";
 import { ErrorBox, Loading } from "./components";
 const Settings = lazy(() => import("./Settings"));
 const Dataset = lazy(() => import("./Dataset"));
@@ -43,7 +44,10 @@ export type Workspace = {
 export default function App() {
   const { t, i18n } = useTranslation();
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [retryError, setRetryError] = useState<Error | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [menu, setMenu] = useState(false);
   const [kbId, updateKB] = useState(localStorage.getItem("rag-kb") || "");
   const kbs = useQuery({
@@ -188,7 +192,7 @@ export default function App() {
               <select
                 aria-label={t("selectKB")}
                 value={workspace.kb ? kbId : ""}
-                onChange={(e) => setKB(e.target.value)}
+                onChange={(e) => {if(location.pathname === "/dataset") navigate("/dataset", {replace:true}); setKB(e.target.value)}}
               >
                 <option value="">{t("selectKB")}</option>
                 {kbs.data?.map((k) => (
@@ -211,7 +215,7 @@ export default function App() {
           </div>
         </header>
         <main>
-          <ErrorBox error={kbs.error || caps.error} />
+          <ErrorBox error={kbs.error || caps.error || retryError} />
           {demo.data?.enabled && (
             <div
               className={`demo-banner ${demo.data.phase === "cleanup_failed" ? "demo-error" : ""}`}
@@ -220,11 +224,35 @@ export default function App() {
               <span className="demo-badge">{t("demoWorkspace")}</span>
               <span>
                 {t(`demo_${demo.data.phase}`)}
+                {Object.entries(demo.data.cleanup || {}).filter(([,state]) => state === "retrying").map(([name]) => <small key={name}> · {name} ({demo.data?.cleanup_attempts?.[name]})</small>)}
                 {demo.data.phase === "indexing"
                   ? ` · ${demo.data.indexed}/${demo.data.total}`
                   : ""}
               </span>
               <small>{t("resetEveryStartup")}</small>
+              {demo.data.phase === "cleanup_failed" && (
+                <button
+                  disabled={retrying}
+                  onClick={async () => {
+                    setRetrying(true);
+                    setRetryError(null);
+                    try {
+                      await post("/demo/retry");
+                      await demo.refetch();
+                    } catch (error) {
+                      setRetryError(
+                        error instanceof Error
+                          ? error
+                          : new Error("Cleanup retry failed"),
+                      );
+                    } finally {
+                      setRetrying(false);
+                    }
+                  }}
+                >
+                  {t("retryCleanup")}
+                </button>
+              )}
               {!!demo.data.errors?.length && (
                 <details>
                   <summary>{t("details")}</summary>

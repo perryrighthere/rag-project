@@ -1,4 +1,6 @@
 from functools import lru_cache
+import asyncio
+import weakref
 
 from rag_project.core.config import Settings, get_settings
 from rag_project.chat import ChatConfig, OpenAICompatibleChatClient
@@ -54,8 +56,10 @@ def get_parser() -> DocumentParser:
         max_wait_seconds=settings.mineru_max_wait_seconds,
         image_explainer=image_explainer,
     ) if settings.mineru_base_url else None
-    return FallbackDocumentParser(primary, LocalDocumentParser(get_storage()) if settings.parser_fallback_enabled else None,
+    from rag_project.parsers.reuse import ReusingDocumentParser
+    parser = FallbackDocumentParser(primary, LocalDocumentParser(get_storage()) if settings.parser_fallback_enabled else None,
         timeout=settings.mineru_max_wait_seconds)
+    return ReusingDocumentParser(parser, get_store(), get_storage())
 
 
 @lru_cache
@@ -152,22 +156,41 @@ def get_intent_agent():
     return IntentAgent(store=get_store(), chat_factory=get_chat_client)
 
 
-_retired_clients = []
+_closing = set()
+_finalizers = set()
 
 
-def refresh_model_clients():
-    # Existing requests own their clients until shutdown; new requests get new settings.
-    for factory in (get_chat_client, get_embedding_client, get_reranker):
-        if factory.cache_info().currsize:
-            _retired_clients.append(factory())
+def refresh_model_clients(changed):
+    # Retire only affected pools. A request or graph holding a client keeps it alive.
+    for prefix, factory in (("chat_", get_chat_client), ("embedding_", get_embedding_client), ("rerank_", get_reranker)):
+        if not any(key.startswith(prefix) for key in changed) or not factory.cache_info().currsize:
+            continue
+        client = factory()
+        if hasattr(client, "pool_closer"):
+            closer = client.pool_closer()
+            loop = asyncio.get_running_loop()
+            def schedule(close=closer, event_loop=loop):
+                if not event_loop.is_closed():
+                    event_loop.call_soon_threadsafe(_schedule_close, close)
+            finalizer = weakref.finalize(client, schedule)
+            finalizer.atexit = False
+            _finalizers.add(finalizer)
         factory.cache_clear()
 
 
+def _schedule_close(closer):
+    _finalizers.difference_update([f for f in _finalizers if not f.alive])
+    task = asyncio.create_task(closer())
+    _closing.add(task)
+    task.add_done_callback(_closing.discard)
+
+
 async def close_clients():
-    for client in _retired_clients:
-        if hasattr(client, "aclose"):
-            await client.aclose()
-    _retired_clients.clear()
+    for finalizer in tuple(_finalizers):
+        finalizer()
+    await asyncio.sleep(0)
+    if _closing:
+        await asyncio.gather(*_closing)
     # Inspect caches first: shutdown must not instantiate unconfigured services.
     for factory in (get_chat_client, get_embedding_client, get_vector_store, get_storage, get_reranker):
         if factory.cache_info().currsize:

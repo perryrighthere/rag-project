@@ -45,7 +45,7 @@ def bootstrap(database, services=None, **settings):
     store, sessions = database
     services = services or Services()
     return DemoBootstrap(settings=Settings(_env_file=None, demo_reset_on_startup=True, **({"embedding_model":None,"pi_runner_url":None} | settings)),
-        store=store, sessions=sessions, storage=services, vectors=services, embedding_factory=Embeddings)
+        store=store, sessions=sessions, storage=services, vectors=services, embedding_factory=Embeddings, retry_delays=())
 
 
 @pytest.mark.asyncio
@@ -160,3 +160,68 @@ async def test_incomplete_cleanup_allows_reads_but_blocks_rest_and_mcp(database,
         assert client.post('/mcp', json={}).status_code == 503
     demo.state['phase'] = 'ready'
     assert client.post('/knowledge-bases', json={'name':'Allowed after cleanup'}).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_transient_proxy_failure_retries_and_then_indexes(database):
+    services = Services()
+    attempts = 0
+    async def transient():
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise RuntimeError("InvalidateCollectionMetaCache failed: secret internal URL")
+        services.calls.append("vectors")
+    services.clear_project_collection = transient
+    demo = bootstrap(database, services, embedding_model="fixture")
+    demo.retry_delays = (0, 0)
+    await demo.prepare()
+    await demo.finish()
+    assert demo.state["phase"] == "ready" and demo.state["indexed"] == 13
+    assert demo.state["cleanup_attempts"]["vectors"] == 3
+    assert demo.state["errors"] == []
+
+
+@pytest.mark.asyncio
+async def test_manual_cleanup_retry_preserves_sql_and_successful_services(database):
+    services = Services()
+    async def fail():
+        raise RuntimeError("InvalidateCollectionMetaCache failed: secret")
+    services.clear_project_collection = fail
+    demo = bootstrap(database, services)
+    await demo.prepare()
+    ids = list(demo.document_ids)
+    await demo.finish()
+    assert "internal proxy" in demo.state["errors"][0]
+    assert "secret" not in str(demo.state)
+    async def recover(): services.calls.append("vectors")
+    services.clear_project_collection = recover
+    await demo.finish()
+    assert demo.document_ids == ids
+    assert services.calls == ["objects", "vectors"]
+    assert demo.state["phase"] == "browse_only" and not demo.state["errors"]
+
+
+@pytest.mark.asyncio
+async def test_retry_endpoint_prevents_concurrent_resets(database):
+    import httpx
+    from rag_project.main import create_app
+    demo = bootstrap(database)
+    await demo.prepare()
+    demo.state['phase'] = 'cleanup_failed'
+    started, release = asyncio.Event(), asyncio.Event()
+    async def delayed():
+        started.set()
+        await release.wait()
+        demo.state['phase'] = 'browse_only'
+    demo.finish = delayed
+    app = create_app()
+    app.state.demo = demo
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.post('/demo/retry')).status_code == 202
+        await started.wait()
+        assert (await client.post('/demo/retry')).status_code == 409
+        assert (await client.post('/knowledge-bases', json={'name': 'blocked'})).status_code == 503
+        release.set()
+        await app.state.demo_task
+        assert (await client.post('/demo/retry')).status_code == 409

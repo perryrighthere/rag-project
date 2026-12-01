@@ -492,3 +492,15 @@ async def test_intent_api_search_and_chat_use_validated_routing(classroom,monkey
         assert response.json()['query'] == original
         assert response.json()['intent']['retrieval_query'] == rewritten
         assert client.post(path,json={'query':original}).status_code == 422
+
+
+def test_comparison_scores_unanswerable_questions_and_signed_facts():
+    from rag_project.teaching.evaluation import score
+    from langchain_core.documents import Document
+    evidence = [Document(page_content="Monthly ledger", metadata={"chunk_id":"chunk_51","document_id":"doc"})]
+    question = {"expected":["ledger"],"facts":["-7.8","51"],"abstain":False}
+    metrics = score(question,evidence,{"doc":"ledger"},"The remaining budget is −7.80 [chunk_51]")
+    assert metrics["document_recall"] == metrics["citation_validity"] == 1
+    assert metrics["missing_facts"] == ["51"]
+    abstention = score({"expected":[],"facts":[],"abstain":True},[],{},"当前知识库无法确认。")
+    assert abstention["abstention_matches"] and abstention["document_recall"] is None

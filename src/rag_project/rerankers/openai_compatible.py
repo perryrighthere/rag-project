@@ -43,6 +43,9 @@ class OpenAICompatibleReranker:
 
         return ranked[:top_n]
 
+    def pool_closer(self):
+        return self._client.aclose
+
     async def aclose(self):
         await self._client.aclose()
 

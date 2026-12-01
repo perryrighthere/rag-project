@@ -226,11 +226,13 @@ function DocumentRow({
   const [metadata, setMetadata] = useState(doc.metadata);
   const mutation = useMutation({
     mutationFn: (action: string) =>
-      action === "delete"
-        ? api(`/documents/${doc.document_id}`, { method: "DELETE" })
-        : action === "metadata"
-          ? patch(`/documents/${doc.document_id}/metadata`, { metadata })
-          : post(`/documents/${doc.document_id}/${action}`),
+      action === "cancel"
+        ? post(`/tasks/${task?.task_id}/cancel`)
+        : action === "delete"
+          ? api(`/documents/${doc.document_id}`, { method: "DELETE" })
+          : action === "metadata"
+            ? patch(`/documents/${doc.document_id}/metadata`, { metadata })
+            : post(`/documents/${doc.document_id}/${action}`),
     onSuccess: () => {
       refresh();
       setEditing(false);
@@ -270,6 +272,30 @@ function DocumentRow({
         </td>
         <td>
           <div className="row-actions">
+            {task && active(task.status) && (
+              <button onClick={() => mutation.mutate("cancel")}>
+                {t("cancel")}
+              </button>
+            )}
+            <details>
+              <summary aria-label={t("moreActions")}>⋯</summary>
+              {doc.status !== "uploaded" && (
+                <button
+                  disabled={busy}
+                  onClick={() => mutation.mutate("parse")}
+                >
+                  {t("forceParse")}
+                </button>
+              )}
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (confirm(t("confirmPurge"))) mutation.mutate("purge");
+                }}
+              >
+                {t("purge")}
+              </button>
+            </details>
             {doc.status === "uploaded" && (
               <button disabled={busy} onClick={() => mutation.mutate("parse")}>
                 {t("parse")}

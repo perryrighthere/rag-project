@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, TypedDict
+from dataclasses import replace
 from rag_project.services.events import emit
 from time import perf_counter
 
@@ -14,6 +15,7 @@ from rag_project.qa.base import (
     QAOrchestratorExecutionError,
     QAOrchestratorError,
     QAOrchestratorName,
+    validated_chunk_ids,
     format_citations,
     format_documents,
 )
@@ -105,13 +107,21 @@ class LangGraphMultiQAOrchestrator:
         async def run(state):
             await emit("agent", role=role, status="running")
             start = perf_counter()
+            from rag_project.core.config import get_settings
+            from rag_project.qa.policy import role_model
+            token = role_model.set(get_settings().qa_role_models.get(role))
             try:
                 result = await function(state)
+                steps = result.get("agent_trace", [])
+                ids = validated_chunk_ids(steps[-1].content if steps else "", state["documents"])
+                if steps:
+                    result["agent_trace"] = [*steps[:-1], replace(steps[-1], chunk_ids=ids)]
             except Exception:
                 await emit("agent", role=role, status="failed", elapsed_ms=round((perf_counter()-start)*1000, 2))
                 raise
-            steps = result.get("agent_trace", [])
-            await emit("agent", role=role, status="completed", elapsed_ms=round((perf_counter()-start)*1000, 2),
+            finally:
+                role_model.reset(token)
+            await emit("agent", role=role, status="completed", chunk_ids=list(dict.fromkeys(ids)), elapsed_ms=round((perf_counter()-start)*1000, 2),
                        content=steps[-1].content[:32000] if steps else "")
             return result
         return run

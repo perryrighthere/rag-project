@@ -1,3 +1,7 @@
+import Comparison, {
+  ComparisonView,
+  type ComparisonResult,
+} from "./Comparison";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -43,7 +47,7 @@ function ReportView({ report }: { report: Report }) {
     <>
       <div className="report-meta">
         <Status value={report.status} />
-        <span>{(report.elapsed_ms / 1000).toFixed(2)}s</span>
+        <span>{((report.elapsed_ms || 0) / 1000).toFixed(2)}s</span>
         <button
           className="secondary"
           disabled={download.isPending}
@@ -53,19 +57,28 @@ function ReportView({ report }: { report: Report }) {
           {t("export")}
         </button>
       </div>
-      <h2>{report.request.query}</h2>
-      <ErrorBox error={report.error || download.error} />
-      {report.answer && <Answer result={report} onEvidence={setSelected} />}
-      <h3>{t("citations")}</h3>
-      <Evidence
-        matches={report.matches || []}
-        selected={selected}
-        onSelect={setSelected}
-      />
-      <details className="activity">
-        <summary>{t("rawRecord")}</summary>
-        <pre>{JSON.stringify(report, null, 2)}</pre>
-      </details>
+      {"cases" in report ? (
+        <>
+          <ErrorBox error={download.error} />
+          <ComparisonView result={report as unknown as ComparisonResult} />
+        </>
+      ) : (
+        <>
+          <h2>{report.request.query}</h2>
+          <ErrorBox error={report.error || download.error} />
+          {report.answer && <Answer result={report} onEvidence={setSelected} />}
+          <h3>{t("citations")}</h3>
+          <Evidence
+            matches={report.matches || []}
+            selected={selected}
+            onSelect={setSelected}
+          />
+          <details className="activity">
+            <summary>{t("rawRecord")}</summary>
+            <pre>{JSON.stringify(report, null, 2)}</pre>
+          </details>
+        </>
+      )}
     </>
   );
 }
@@ -132,6 +145,7 @@ export function Experiments({ kb, kbId, setKB, capabilities }: Workspace) {
           <FlaskConical size={30} />
         </span>
       </div>
+      <Comparison key={kbId} kbId={kbId} />
       <div className="research-grid">
         <section className="panel experiment-form">
           <h2>{t("experiments")}</h2>

@@ -28,6 +28,12 @@ class PiRunnerClient:
         job_id = uuid4().hex
         payload = {'id': job_id, 'query': query, 'evidence_map': evidence_map,
                    'evidence': [{'chunk_id': d.metadata.get('chunk_id'), 'text': d.page_content} for d in documents]}
+        from rag_project.qa.policy import budget
+        allowance = budget.get()
+        if allowance is not None:
+            if allowance.remaining <= 2:
+                raise QAOrchestratorExecutionError("Insufficient budget for Pi and answer review")
+            payload["max_model_calls"] = allowance.remaining - 2
         if getattr(settings, 'pi_base_url', None) and getattr(settings, 'pi_model', None):
             payload['model_config'] = {'base_url': settings.pi_base_url, 'model': settings.pi_model,
                                        'api_key': settings.pi_api_key}
@@ -55,6 +61,8 @@ class PiRunnerClient:
                         if job['status'] in ('succeeded', 'failed', 'cancelled'):
                             await emit('pi_run', status=job['status'], **job.get('metrics', {}))
                         if job['status'] == 'succeeded':
+                            if allowance is not None:
+                                allowance.remaining -= job.get('metrics', {}).get('model_calls', 0)
                             result = PiAnalysis.model_validate(job['result'])
                             allowed = {d.metadata.get('chunk_id') for d in documents}
                             if not set(result.chunk_ids).issubset(allowed):

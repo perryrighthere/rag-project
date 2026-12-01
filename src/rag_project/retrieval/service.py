@@ -67,7 +67,7 @@ class KnowledgeBaseRetriever:
             metadata_schema=self.metadata_schema_for(kb_id),
             filters=filters,
         )
-        active_ids = self.store.list_indexed_document_ids(kb_id)
+        active_ids = list(self.store.active_targets(kb_id)) if hasattr(self.store, "active_targets") else self.store.list_indexed_document_ids(kb_id)
         # Database state is authoritative, including logical deletion and failed reindexing.
         return f"{expression} and document_id in {json.dumps(active_ids, ensure_ascii=False)}" if active_ids else f'{expression} and document_id == ""'
 
@@ -89,12 +89,25 @@ class KnowledgeBaseRetriever:
             raise ValueError("Embedding model/dimension mismatch. Restore the knowledge base's original model before querying.")
         await self.vector_store.validate_embedding(model=client.config.model, dim=client.config.dim)
         query_vector = await client.embed_query(query)
-        matches = await self.vector_store.search(
+        from rag_project.core.config import get_settings
+        hybrid = (getattr(self, "mode", None) or get_settings().retrieval_mode) == "hybrid"
+        search = self.vector_store.hybrid_search if hybrid else self.vector_store.search
+        matches = await search(
+            **({"query": query} if hybrid else {}),
             query_vector=query_vector,
             filter_expr=filter_expr,
             top_k=top_k,
         )
         # Recheck after network I/O so a document deleted during search is excluded too.
+        if hasattr(self.store, "active_targets"):
+            targets = self.store.active_targets(kb_id)
+            documents = []
+            for match in matches:
+                if match.document_id in targets:
+                    document = _search_match_to_document(match)
+                    document.metadata.update(document_id=targets[match.document_id], index_version=match.document_id)
+                    documents.append(document)
+            return documents
         active_ids = set(self.store.list_indexed_document_ids(
             kb_id, document_ids={match.document_id for match in matches},
         ))
@@ -111,6 +124,11 @@ class KnowledgeBaseRetriever:
             return await self.reranker.rerank(query, documents, top_n), None
         except Exception as exc:
             return documents[:top_n], str(exc)
+
+    def assemble_context(self, documents):
+        from rag_project.core.config import get_settings
+        from rag_project.retrieval.context import assemble
+        return assemble(self.store, documents, get_settings())
 
     async def search(
         self,

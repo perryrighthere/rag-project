@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from pymilvus import DataType, MilvusClient
+from pymilvus import AnnSearchRequest, DataType, Function, FunctionType, MilvusClient, RRFRanker
 
 from rag_project.chunking import ChunkRecord
 from rag_project.knowledge_base import MetadataSchema
@@ -64,7 +64,7 @@ class MilvusVectorStoreAdapter:
         await asyncio.to_thread(self._validate_embedding, model, dim)
 
     def _validate_embedding(self, model: str, dim: int) -> None:
-        description = self.client.describe_collection(collection_name=self.config.collection)
+        description = self.client.describe_collection(collection_name=self.config.collection, timeout=10)
         try:
             signature = json.loads(description.get("description") or "{}")
         except (ValueError, TypeError):
@@ -92,6 +92,13 @@ class MilvusVectorStoreAdapter:
         rows = [self._chunk_row(chunk, vector, metadata_schema) for chunk, vector in zip(chunks, vectors)]
         if rows:
             await asyncio.to_thread(self.client.upsert, collection_name=self.config.collection, data=rows)
+
+    async def verify_chunks(self, ids):
+        for batch in _batched(ids, 500):
+            records = await asyncio.to_thread(self.client.get, collection_name=self.config.collection,
+                ids=batch, output_fields=["id"], consistency_level="Strong", timeout=15)
+            if {row["id"] for row in records} != set(batch):
+                raise ValueError("Staged index is incomplete")
 
     async def delete_document_chunks(self, *, kb_id: str, document_id: str) -> None:
         exists = await asyncio.to_thread(self.client.has_collection, self.config.collection)
@@ -124,6 +131,8 @@ class MilvusVectorStoreAdapter:
         results = await asyncio.to_thread(
             self.client.search,
             collection_name=self.config.collection,
+            anns_field=self.config.vector_field,
+            consistency_level="Strong",
             data=[query_vector],
             filter=filter_expr,
             limit=top_k,
@@ -142,6 +151,23 @@ class MilvusVectorStoreAdapter:
         )
         return [self._search_hit_to_match(hit) for hit in (results[0] if results else [])]
 
+    async def hybrid_search(self, *, query, query_vector, filter_expr, top_k):
+        def search():
+            fields = self.client.describe_collection(self.config.collection)["fields"]
+            if not any(field["name"] == "lexical_vector" for field in fields):
+                raise ValueError("Hybrid search needs a BM25 index. Build a new collection with this release.")
+            requests = [
+                AnnSearchRequest(data=[query_vector], anns_field=self.config.vector_field,
+                    param={"metric_type": self.config.metric_type}, limit=top_k, expr=filter_expr),
+                AnnSearchRequest(data=[query], anns_field="lexical_vector",
+                    param={"metric_type": "BM25"}, limit=top_k, expr=filter_expr),
+            ]
+            results = self.client.hybrid_search(self.config.collection, reqs=requests, ranker=RRFRanker(),
+                limit=top_k, consistency_level="Strong", output_fields=["document_id", "chunk_id", "text", "source_uri", "heading_path",
+                                              "page_start", "page_end", "metadata_json"])
+            return [self._search_hit_to_match(hit) for hit in results[0]]
+        return await asyncio.to_thread(search)
+
     def _ensure_collection(self, embedding_dim: int, metadata_schema: MetadataSchema, embedding_model: str) -> None:
         if self.client.has_collection(self.config.collection):
             self._validate_embedding(embedding_model, embedding_dim)
@@ -154,7 +180,11 @@ class MilvusVectorStoreAdapter:
         schema.add_field("document_id", DataType.VARCHAR, max_length=128)
         schema.add_field("chunk_id", DataType.VARCHAR, max_length=128)
         schema.add_field("chunk_index", DataType.INT64)
-        schema.add_field("text", DataType.VARCHAR, max_length=65535)
+        schema.add_field("text", DataType.VARCHAR, max_length=65535, enable_analyzer=True,
+                         analyzer_params={"type": "chinese"})
+        schema.add_field("lexical_vector", DataType.SPARSE_FLOAT_VECTOR)
+        schema.add_function(Function(name="lexical_terms", function_type=FunctionType.BM25,
+            input_field_names=["text"], output_field_names=["lexical_vector"]))
         schema.add_field("source_uri", DataType.VARCHAR, max_length=2048)
         schema.add_field("heading_path", DataType.VARCHAR, max_length=2048)
         schema.add_field("page_start", DataType.INT64)
@@ -167,6 +197,7 @@ class MilvusVectorStoreAdapter:
         schema.add_field(self.config.vector_field, DataType.FLOAT_VECTOR, dim=embedding_dim)
 
         index_params = self.client.prepare_index_params()
+        index_params.add_index(field_name="lexical_vector", index_type="SPARSE_INVERTED_INDEX", metric_type="BM25")
         index_params.add_index(
             field_name=self.config.vector_field,
             index_type="HNSW",

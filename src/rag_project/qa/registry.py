@@ -4,7 +4,7 @@ import httpx
 from rag_project.core.config import get_settings
 
 ORCHESTRATORS = {
-    'single': 'Single agent', 'langgraph_multi': 'LangGraph team',
+    'single': 'Single agent', 'auto': 'Auto', 'langgraph_multi': 'LangGraph team',
     'langgraph_pi': 'LangGraph + Pi', 'crewai': 'CrewAI', 'autogen': 'AutoGen',
 }
 
@@ -36,4 +36,5 @@ async def capabilities():
                     reason = 'Pi runner is unavailable'
         entries.append({'id': name, 'label': label, 'available': reason is None, 'reason': reason})
     return {'orchestrators': entries, 'default_orchestrator': settings.qa_orchestrator,
-            'conversations': True, 'job_execution': 'in_process'}
+            'conversations': True, 'job_execution': 'in_process',
+            'document_job_execution': 'leased_worker' if getattr(settings, 'durable_document_jobs', True) else 'in_process'}

@@ -3,7 +3,7 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from rag_project.chunking import ChunkRecord, MarkdownChunker, normalize_markdown
+from rag_project.chunking import ChunkRecord, MarkdownChunker
 from rag_project.core.config import get_settings
 from rag_project.parsers import DocumentParser, ParseOptions, ParsedDocument, UploadedFile
 from rag_project.services.indexing import DocumentIndexer, EmbeddedChunks, EmbeddingClientFactory
@@ -15,6 +15,7 @@ class IngestionState(TypedDict, total=False):
     task_id: str
     kb_id: str
     document_id: str
+    force_parse: bool
     raw_file_uri: str
     user_metadata: dict[str, Any]
     parse_options: dict[str, Any]
@@ -45,9 +46,9 @@ class IngestionGraph:
         )
         self._app = self._build_graph().compile()
 
-    async def run(self, *, task_id: str, document_id: str) -> IngestionState:
+    async def run(self, *, task_id: str, document_id: str, force_parse: bool = False) -> IngestionState:
         await self.store.update_task(task_id, status="running")
-        return await self._app.ainvoke({"task_id": task_id, "document_id": document_id})
+        return await self._app.ainvoke({"task_id": task_id, "document_id": document_id, "force_parse": force_parse})
 
     def _build_graph(self) -> StateGraph:
         graph = StateGraph(IngestionState)
@@ -55,7 +56,6 @@ class IngestionGraph:
             ("validate_upload", self._validate_upload),
             ("save_raw_file", self._save_raw_file),
             ("parse_with_mineru", self._parse_with_mineru),
-            ("normalize_markdown", self._normalize_markdown),
             ("merge_metadata", self._merge_metadata),
             ("chunk_document", self._chunk_document),
             ("embed_chunks", self._embed_chunks),
@@ -118,14 +118,10 @@ class IngestionGraph:
             if details.get("raw_object_key"):
                 await self.store.update_document(document.document_id, raw_object_key=details["raw_object_key"])
 
-        parsed = await self.parser.parse(
-            UploadedFile(
-                filename=document.filename,
-                content=document.file_content,
-                content_type=document.content_type,
-            ),
-            options,
-            progress_callback=record_progress,
+        parse = getattr(self.parser, "parse_fresh", self.parser.parse) if state.get("force_parse") else self.parser.parse
+        parsed = await parse(
+            UploadedFile(document.filename, document.file_content, document.content_type),
+            options, progress_callback=record_progress,
         )
         await self.store.update_document(
             document.document_id,
@@ -139,12 +135,6 @@ class IngestionGraph:
             "parse_options": options.model_dump(mode="json"),
             "parsed_document": parsed,
         }
-
-    async def _normalize_markdown(self, state: IngestionState) -> dict[str, Any]:
-        parsed = state["parsed_document"]
-        if parsed is None:
-            raise ValueError("parsed_document is missing")
-        return {"parsed_document": parsed.model_copy(update={"markdown_text": normalize_markdown(parsed.markdown_text)})}
 
     async def _merge_metadata(self, state: IngestionState) -> dict[str, Any]:
         parsed = state["parsed_document"]

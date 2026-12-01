@@ -115,10 +115,18 @@ class MinioStorage:
 
     async def clear_project_artifacts(self) -> None:
         """Remove raw/parsed objects, including historical versions, in our bucket only."""
+        await self._clear_prefixes(("raw/", "parsed/"))
+
+    async def clear_document(self, kb_id, document_id):
+        from rag_project.storage.object_keys import sanitize_object_part
+        suffix = f"{sanitize_object_part(kb_id)}/{sanitize_object_part(document_id)}/"
+        await self._clear_prefixes(("raw/" + suffix, "parsed/" + suffix))
+
+    async def _clear_prefixes(self, prefixes):
         def clear():
             if not self._client.bucket_exists(self.config.bucket):
                 return
-            for prefix in ("raw/", "parsed/"):
+            for prefix in prefixes:
                 objects = self._client.list_objects(
                     self.config.bucket, prefix=prefix, recursive=True, include_version=True,
                 )

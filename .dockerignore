@@ -40,7 +40,6 @@ tests
 docs
 skills
 *.yaml
-standalone_embed.sh
 
 node_modules
 frontend/node_modules

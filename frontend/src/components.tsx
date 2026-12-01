@@ -165,6 +165,7 @@ export function Evidence({
               </span>
             </div>
           </div>
+        {m.document_id && <a href={`#/dataset?document=${encodeURIComponent(m.document_id)}&chunk=${encodeURIComponent(m.chunk_id)}`}>{t("sourceDocument")}</a>}
         </details>
       ))}
     </div>

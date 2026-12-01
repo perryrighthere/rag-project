@@ -12,9 +12,9 @@ GROUPS = {
     "chat": "chat_base_url chat_api_key chat_model chat_timeout chat_temperature chat_max_tokens chat_extra_body",
     "embedding": "embedding_base_url embedding_api_key embedding_model embedding_dim embedding_batch_size embedding_timeout",
     "parsing": "mineru_base_url mineru_backend mineru_parse_method mineru_lang_list mineru_request_timeout mineru_max_wait_seconds parser_fallback_enabled",
-    "reranking": "rerank_base_url rerank_api_key rerank_model rerank_timeout",
+    "reranking": "retrieval_mode context_token_budget include_neighbors rerank_base_url rerank_api_key rerank_model rerank_timeout",
     "vision": "vlm_image_explanations_enabled vlm_base_url vlm_api_key vlm_model vlm_timeout vlm_max_tokens vlm_concurrency",
-    "agents": "qa_orchestrator qa_agent_max_rounds pi_runner_url pi_runner_token pi_run_timeout pi_base_url pi_model pi_api_key",
+    "agents": "qa_role_models qa_call_budget qa_deadline qa_orchestrator qa_agent_max_rounds pi_runner_url pi_runner_token pi_run_timeout pi_base_url pi_model pi_api_key",
     "storage": "minio_endpoint minio_access_key minio_secret_key minio_bucket minio_secure minio_public_endpoint milvus_uri milvus_collection",
     "demo": "demo_reset_on_startup demo_auto_index",
 }

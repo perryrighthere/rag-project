@@ -58,6 +58,7 @@ const server = createServer(async (req, res) => {
       const input = JSON.parse(Buffer.concat(chunks).toString()) as Input;
       if (
         !/^[a-f0-9]{32}$/.test(input.id) ||
+        (input.max_model_calls !== undefined && (!Number.isInteger(input.max_model_calls) || input.max_model_calls < 1 || input.max_model_calls > 100)) ||
         typeof input.query !== "string" ||
         input.query.length > 4000 ||
         typeof input.evidence_map !== "string" ||
@@ -119,6 +120,7 @@ const server = createServer(async (req, res) => {
       metrics: {
         model: job.model,
         model_calls: job.model_calls || 0,
+        usage: job.total_tokens ? {total_tokens: job.total_tokens} : null,
         tool_calls: new Set(job.events.map(e => e.tool_call_id)).size,
       },
       error: job.error,

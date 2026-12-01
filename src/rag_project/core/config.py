@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+pysqlite:///./rag_project.db"
     # This workspace is a repeatable showcase. Disable explicitly for durable deployments.
     demo_reset_on_startup: bool = True
+    durable_document_jobs: bool = True
     demo_auto_index: bool = True
 
     minio_endpoint: str = "localhost:9000"
@@ -66,7 +67,13 @@ class Settings(BaseSettings):
     chat_max_tokens: int = 1200
     chat_extra_body: dict = Field(default_factory=dict)
 
-    qa_orchestrator: Literal["single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"] = "single"
+    qa_orchestrator: Literal["auto", "single", "langgraph_multi", "langgraph_pi", "crewai", "autogen"] = "single"
+    retrieval_mode: Literal["dense", "hybrid"] = "dense"
+    context_token_budget: int = Field(6000, ge=128, le=64000)
+    include_neighbors: bool = False
+    qa_role_models: dict[str, str] = Field(default_factory=dict)
+    qa_call_budget: int = Field(24, ge=1, le=100)
+    qa_deadline: float = Field(240, ge=1, le=900)
     qa_agent_max_rounds: int = 3
     pi_base_url: str | None = None
     pi_model: str | None = None
@@ -76,6 +83,14 @@ class Settings(BaseSettings):
     pi_runner_token: str | None = None
     pi_run_timeout: float = Field(default=180, ge=1, le=600)
 
+
+    @field_validator("qa_role_models")
+    @classmethod
+    def supported_role_models(cls, value):
+        roles = {"Query Analyst", "Evidence Mapper", "Answer Writer", "Citation Reviewer"}
+        if set(value) - roles or any(not model.strip() for model in value.values()):
+            raise ValueError("Use built-in team role names and nonempty model names")
+        return value
 
     @model_validator(mode="after")
     def shared_pi_token(self):

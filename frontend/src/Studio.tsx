@@ -91,7 +91,8 @@ export default function Studio({ kb, capabilities }: Workspace) {
     mutationFn: () => post<Run>(`/runs/${runId}/cancel`),
     onSuccess: (r) => client.setQueryData(["run", r.id], r),
   });
-  const shownEngine = run.data?.request.orchestrator || engine;
+  const route = run.data?.events?.find(e=>e.stage==="routing");
+  const shownEngine = route?.role || run.data?.request.orchestrator || engine;
   return (
     <div className="page showcase-page studio-page">
       <header className="showcase-heading">
@@ -251,6 +252,7 @@ export default function Studio({ kb, capabilities }: Workspace) {
           <Status value={run.data.status} />
         </div>
       )}
+      {route && <p role="status">{route.role} · {route.content}</p>}
       <AgentFlow key={runId || engine} run={run.data} engine={shownEngine} />
       {run.data?.error && <ErrorBox error={run.data.error} />}
       {run.data?.status === "succeeded" && run.data.result && (
